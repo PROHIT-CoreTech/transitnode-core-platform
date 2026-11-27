@@ -8,11 +8,11 @@ module.exports = (requiredRole) => {
     const userRole = req.user.role === 'OPERATION' ? 'OPERATION_EXECUTIVE' : req.user.role;
 
     if (Array.isArray(requiredRole)) {
-      if (!requiredRole.includes(userRole) && userRole !== 'Admin') {
+      if (!requiredRole.includes(userRole) && userRole !== 'ADMIN') {
         return res.status(403).json({ message: `Access denied. Requires one of ${requiredRole.join(', ')} roles.` });
       }
     } else {
-      if (userRole !== requiredRole && userRole !== 'Admin') {
+      if (userRole !== requiredRole && userRole !== 'ADMIN') {
         return res.status(403).json({ message: `Access denied. Requires ${requiredRole} role.` });
       }
     }

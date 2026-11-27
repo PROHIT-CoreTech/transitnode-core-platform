@@ -34,6 +34,7 @@ router.get('/overview-video', saasController.getPublicOverviewVideo);
 
 
 const authGuard = require('../middleware/authGuard');
+const checkRole = require('../middleware/checkRole');
 const { ensureLifetimeTier } = require('../middleware/tierGuard');
 
 const multer = require('multer');
@@ -55,13 +56,13 @@ router.post('/checkout', authGuard, saasController.processCheckout);
 
 // @route   PUT /api/saas/tenant-profile
 // @desc    Update tenant profile details
-// @access  Private
-router.put('/tenant-profile', authGuard, upload.single('logoFile'), saasController.updateTenantProfile);
+// @access  Private (Admin)
+router.put('/tenant-profile', authGuard, checkRole('ADMIN'), upload.single('logoFile'), saasController.updateTenantProfile);
 
 // @route   PUT /api/saas/tenant-profile/invoice-format
 // @desc    Update tenant custom invoice template
-// @access  Private
-router.put('/tenant-profile/invoice-format', authGuard, ensureLifetimeTier, upload.single('invoiceTemplate'), saasController.updateInvoiceFormat);
+// @access  Private (Admin + Lifetime)
+router.put('/tenant-profile/invoice-format', authGuard, checkRole('ADMIN'), ensureLifetimeTier, upload.single('invoiceTemplate'), saasController.updateInvoiceFormat);
 
 // @route   POST /api/saas/cashfree-webhook
 // @desc    Webhook receiver for Cashfree payment status updates

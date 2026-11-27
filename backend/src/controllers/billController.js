@@ -22,28 +22,45 @@ const sendTransitSMS = async (receiverPhone, trackingUrl) => {
   });
 };
 
+/** Batch-fetch supplier metadata for a tenant to avoid N+1 queries. */
+const getSupplierMap = async (tenantId, supplierNames) => {
+  const uniqueNames = [...new Set(supplierNames.filter(Boolean))];
+  if (uniqueNames.length === 0) return new Map();
+
+  const Supplier = require('../models/NoSQL/Supplier');
+  const suppliers = await Supplier.find({
+    tenantId,
+    supplierName: { $in: uniqueNames }
+  }).lean();
+
+  return new Map(suppliers.map((s) => [s.supplierName, s]));
+};
+
 exports.getPendingInvoices = async (req, res) => {
   try {
     let invoices = await ShipmentLedger.find({ 
+      tenantId: req.user.tenantId,
       'accounting.invoiceGeneratedAt': { $exists: false },
       'accounting.billingCycle': 'DAILY',
       'accounting.consolidatedInvoiceId': { $exists: false }
     }).populate('companyId').sort({ 'metadata.createdAt': -1 }).lean();
     
-    const Supplier = require('../models/NoSQL/Supplier');
-    invoices = await Promise.all(invoices.map(async (inv) => {
-      if (inv.logistics?.receiver?.name) {
-        const sup = await Supplier.findOne({ tenantId: req.user.tenantId, supplierName: inv.logistics.receiver.name }).lean();
-        if (sup) {
-          inv.supplierDetails = {
-            address: sup.address,
-            gstin: sup.gstin,
-            pan: sup.pan
-          };
-        }
+    const supplierMap = await getSupplierMap(
+      req.user.tenantId,
+      invoices.map((inv) => inv.logistics?.receiver?.name)
+    );
+
+    invoices = invoices.map((inv) => {
+      const sup = supplierMap.get(inv.logistics?.receiver?.name);
+      if (sup) {
+        inv.supplierDetails = {
+          address: sup.address,
+          gstin: sup.gstin,
+          pan: sup.pan
+        };
       }
       return inv;
-    }));
+    });
     
     res.status(200).json({ invoices });
   } catch (error) {
@@ -55,12 +72,6 @@ exports.getPendingInvoices = async (req, res) => {
 exports.settleInvoice = async (req, res) => {
   try {
     const { trackingNumber } = req.params;
-    
-    // Log the request payload for debugging
-    fs.appendFileSync(
-      path.join(__dirname, '../../error.log'),
-      `[DEBUG] settleInvoice called for trackingNumber: ${trackingNumber}, body: ${JSON.stringify(req.body)}\n`
-    );
 
     const { 
       baseFreightRate, 
@@ -95,19 +106,11 @@ exports.settleInvoice = async (req, res) => {
 
     // Validate that financial values are not negative
     if (baseFreightRateNum < 0 || driverAdvanceCashNum < 0 || fuelVoucherAmountNum < 0 || tollAllowanceNum < 0 || gstAmountNum < 0 || grandTotalToClientNum < 0) {
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[WARNING] Financial values validation failed: baseFreightRate=${baseFreightRateNum}, driverAdvanceCash=${driverAdvanceCashNum}, fuelVoucherAmount=${fuelVoucherAmountNum}, tollAllowance=${tollAllowanceNum}, gstAmount=${gstAmountNum}, grandTotalToClient=${grandTotalToClientNum}\n`
-      );
       return res.status(400).json({ message: 'Financial values cannot be negative' });
     }
 
-    const shipment = await ShipmentLedger.findOne({ trackingNumber });
+    const shipment = await ShipmentLedger.findOne({ trackingNumber, tenantId: req.user.tenantId });
     if (!shipment) {
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[ERROR] Shipment not found: ${trackingNumber}\n`
-      );
       return res.status(404).json({ message: 'Shipment not found' });
     }
 
@@ -120,10 +123,6 @@ exports.settleInvoice = async (req, res) => {
     }
 
     if (shipment.accounting.paymentStatus === 'PAID') {
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[ERROR] Invoice already settled: ${trackingNumber}\n`
-      );
       return res.status(400).json({ message: 'Invoice already settled' });
     }
 
@@ -175,18 +174,9 @@ exports.settleInvoice = async (req, res) => {
 
     await shipment.save();
 
-    fs.appendFileSync(
-      path.join(__dirname, '../../error.log'),
-      `[SUCCESS] Freight invoice settled successfully: ${trackingNumber}\n`
-    );
-
     res.status(200).json({ message: 'Freight invoice settled successfully', shipment });
   } catch (error) {
     console.error('Error settling freight invoice:', error);
-    fs.appendFileSync(
-      path.join(__dirname, '../../error.log'),
-      `[EXCEPTION] Error settling freight invoice: ${error.message}\nStack: ${error.stack}\n`
-    );
     res.status(500).json({ message: 'Server error settling invoice' });
   }
 };
@@ -194,7 +184,7 @@ exports.settleInvoice = async (req, res) => {
 exports.generatePdf = async (req, res) => {
   try {
     const { trackingNumber } = req.params;
-    const shipment = await ShipmentLedger.findOne({ trackingNumber });
+    const shipment = await ShipmentLedger.findOne({ trackingNumber, tenantId: req.user.tenantId });
     if (!shipment) return res.status(404).json({ message: 'Shipment not found' });
 
     let templatePath = null;
@@ -287,27 +277,13 @@ exports.generatePdf = async (req, res) => {
     try {
       const { trackingNumber } = req.params;
       const { baseRateApplied } = req.body;
-      
-      // Let's log some debug details
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[DEBUG] markAsMonthly called for trackingNumber: ${trackingNumber}, baseRateApplied: ${baseRateApplied}\n`
-      );
 
-      const shipment = await ShipmentLedger.findOne({ trackingNumber });
+      const shipment = await ShipmentLedger.findOne({ trackingNumber, tenantId: req.user.tenantId });
       if (!shipment) {
-        fs.appendFileSync(
-          path.join(__dirname, '../../error.log'),
-          `[ERROR] Shipment not found for trackingNumber: ${trackingNumber}\n`
-        );
         return res.status(404).json({ message: 'Shipment not found' });
       }
       
       if (shipment.accounting.paymentStatus === 'PAID') {
-        fs.appendFileSync(
-          path.join(__dirname, '../../error.log'),
-          `[ERROR] Shipment already PAID for trackingNumber: ${trackingNumber}\n`
-        );
         return res.status(400).json({ message: 'Already paid' });
       }
   
@@ -318,18 +294,9 @@ exports.generatePdf = async (req, res) => {
       }
       await shipment.save();
 
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[SUCCESS] Shipment flagged for EOM: ${trackingNumber}\n`
-      );
-
       res.status(200).json({ message: 'Shipment flagged for end-of-month billing' });
     } catch (error) {
       console.error('Error marking as monthly:', error);
-      fs.appendFileSync(
-        path.join(__dirname, '../../error.log'),
-        `[EXCEPTION] Error marking as monthly: ${error.message}\nStack: ${error.stack}\n`
-      );
       res.status(500).json({ message: 'Server error marking shipment as monthly' });
     }
   };
@@ -373,11 +340,14 @@ exports.getPendingMonthlyBySupplier = async (req, res) => {
       grouped[key].estimatedSubtotal += (s.accounting?.baseRateApplied || s.accounting?.subtotal || 0);
     });
 
-    const Supplier = require('../models/NoSQL/Supplier');
     const result = Object.values(grouped);
-    
-    for (let r of result) {
-      const sup = await Supplier.findOne({ tenantId: req.user.tenantId, supplierName: r.supplierName });
+    const supplierMap = await getSupplierMap(
+      req.user.tenantId,
+      result.map((r) => r.supplierName)
+    );
+
+    for (const r of result) {
+      const sup = supplierMap.get(r.supplierName);
       if (sup) {
         r.address = sup.address;
         r.gstin = sup.gstin;
@@ -491,7 +461,6 @@ exports.createConsolidatedInvoice = async (req, res) => {
 exports.getConsolidatedInvoices = async (req, res) => {
   try {
     const ConsolidatedInvoice = require('../models/NoSQL/ConsolidatedInvoice');
-    const Supplier = require('../models/NoSQL/Supplier');
     const invoices = await ConsolidatedInvoice.find({
       tenantId: req.user.tenantId
     }).populate('companyId').sort({ createdAt: -1 }).lean();
@@ -500,7 +469,12 @@ exports.getConsolidatedInvoices = async (req, res) => {
     const tenant = await Tenant.findById(req.user.tenantId).lean();
     const mainHqName = tenant ? `${tenant.companyName} (Main HQ)` : 'Main HQ';
 
-    for (let inv of invoices) {
+    const supplierMap = await getSupplierMap(
+      req.user.tenantId,
+      invoices.map((inv) => inv.supplierName)
+    );
+
+    for (const inv of invoices) {
       if (!inv.companyId) {
         inv.companyId = {
           _id: req.user.tenantId,
@@ -511,7 +485,7 @@ exports.getConsolidatedInvoices = async (req, res) => {
           pan: tenant ? tenant.pan : ''
         };
       }
-      const sup = await Supplier.findOne({ tenantId: req.user.tenantId, supplierName: inv.supplierName });
+      const sup = supplierMap.get(inv.supplierName);
       if (sup) {
         inv.supplierAddress = sup.address;
         inv.supplierGstin = sup.gstin;

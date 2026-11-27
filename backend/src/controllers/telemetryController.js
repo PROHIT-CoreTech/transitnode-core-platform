@@ -1,6 +1,4 @@
-const crypto = require('crypto');
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
-const TelemetryLog = require('../models/NoSQL/TelemetryLog');
 const { calculateDistance } = require('../utils/geofenceCalculator');
 const { sendConsigneeTrackingAlert } = require('../utils/smsService');
 
@@ -9,18 +7,10 @@ const { sendConsigneeTrackingAlert } = require('../utils/smsService');
  */
 exports.processTelemetry = async (req, res) => {
   try {
-    const { vehicleId, lat, lng, speed, heading, ignition } = req.body;
+    const { vehicleId, lat, lng } = req.body;
 
     if (!vehicleId || lat === undefined || lng === undefined) {
       return res.status(400).json({ success: false, message: 'vehicleId, lat, and lng are required' });
-    }
-
-    // Attempt to log telemetry but do not let it block geofence calculations if it fails
-    try {
-      // Find a shipment to associate tenantId/companyId, or we could just skip saving telemetry if it's strictly a geofence endpoint.
-      // Assuming we just want to run the geofence logic for now.
-    } catch (logError) {
-      console.error('Failed to save telemetry log:', logError);
     }
 
     // 1. Fetch the active shipment linked to the incoming vehicleId

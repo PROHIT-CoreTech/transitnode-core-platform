@@ -23,12 +23,6 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage: storage });
 
-// GET /api/shipments/fix-db (TEMPORARY FIX)
-router.get('/fix-db', shipController.fixFlipkartAmount);
-
-// GET /api/shipments/check-admin (TEMPORARY FIX)
-router.get('/check-admin', shipController.checkAdmin);
-
 // POST /api/shipments/create (requires Operation Executive/Admin)
 router.post('/create', verifyToken, checkRole(['OPERATION_EXECUTIVE', 'ADMIN', 'OPERATION']), shipController.createShipment);
 

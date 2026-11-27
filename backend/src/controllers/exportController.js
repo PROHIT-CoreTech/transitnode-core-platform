@@ -1,12 +1,23 @@
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
 const exceljs = require('exceljs');
 
+const escapeXml = (val) =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+
 exports.exportFinancialData = async (req, res) => {
   try {
     const { format, startDate, endDate } = req.query;
     
-    // Date Filtering Logic
-    let query = {};
+    // Date & Tenant Filtering Logic
+    let query = { tenantId: req.user.tenantId };
+    if (req.workspaceId) {
+      query.companyId = req.workspaceId;
+    }
     if (startDate || endDate) {
       query['metadata.createdAt'] = {};
       if (startDate) query['metadata.createdAt'].$gte = new Date(startDate);
@@ -42,12 +53,13 @@ exports.exportFinancialData = async (req, res) => {
         const amt = shipment.accounting?.grandTotal || 0;
         const subtotal = shipment.accounting?.subtotal || 0;
         const gst = shipment.accounting?.tax?.gstAmount || 0;
-        const partyName = shipment.logistics?.sender?.name || 'Cash Customer';
+        const partyName = escapeXml(shipment.logistics?.sender?.name || 'Cash Customer');
+        const safeTracking = escapeXml(shipment.trackingNumber);
 
         xmlBody += `        <TALLYMESSAGE xmlns:UDF="TallyUDF">
           <VOUCHER VCHTYPE="Sales" ACTION="Create">
             <DATE>${dateStr}</DATE>
-            <NARRATION>Freight Sale - Tracking: ${shipment.trackingNumber}</NARRATION>
+            <NARRATION>Freight Sale - Tracking: ${safeTracking}</NARRATION>
             <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
             <PARTYLEDGERNAME>${partyName}</PARTYLEDGERNAME>
             <ALLLEDGERENTRIES.LIST>

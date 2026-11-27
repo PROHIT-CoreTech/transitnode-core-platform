@@ -91,7 +91,7 @@ const updateCompany = async (req, res) => {
     
     const { 
       companyName, gstin, pan, address, state, stateCode, contactNumber,
-      identifierType, supportedBillingCycles, supportedInvoiceTypes, requireDriverMobileApp
+      identifierType, supportedBillingCycles, supportedInvoiceTypes
     } = req.body;
 
     const company = await Company.findOne({ _id: id, tenantId });
@@ -109,7 +109,7 @@ const updateCompany = async (req, res) => {
     if (identifierType !== undefined) company.identifierType = identifierType;
     if (supportedBillingCycles !== undefined) company.supportedBillingCycles = supportedBillingCycles;
     if (supportedInvoiceTypes !== undefined) company.supportedInvoiceTypes = supportedInvoiceTypes;
-    if (requireDriverMobileApp !== undefined) company.requireDriverMobileApp = requireDriverMobileApp;
+    // Note: requireDriverMobileApp is exclusively managed by Master Admin
 
     await company.save();
 

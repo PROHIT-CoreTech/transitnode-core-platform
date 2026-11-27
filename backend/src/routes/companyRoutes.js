@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { addSisterCompany, getWorkspaces, updateCompany, deleteCompany, updateInvoiceFormat } = require('../controllers/companyController');
 const authGuard = require('../middleware/authGuard');
+const checkRole = require('../middleware/checkRole');
 const { ensureLifetimeTier } = require('../middleware/tierGuard');
 const Company = require('../models/NoSQL/Company');
 const Tenant = require('../models/NoSQL/Tenant');
@@ -66,6 +67,7 @@ router.post(
 router.put(
   '/workspace/:id/invoice-format',
   authGuard,
+  checkRole('ADMIN'),
   ensureLifetimeTier,
   upload.single('invoiceTemplate'),
   updateInvoiceFormat
@@ -80,12 +82,14 @@ router.get(
 router.put(
   '/:id',
   authGuard,
+  checkRole('ADMIN'),
   updateCompany
 );
 
 router.delete(
   '/:id',
   authGuard,
+  checkRole('ADMIN'),
   deleteCompany
 );
 

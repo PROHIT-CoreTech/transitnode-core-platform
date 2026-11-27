@@ -93,34 +93,36 @@ io.on('connection', (socket) => {
   });
 });
 
-// Telemetry Mock Simulator
-const protocolParser = require('./hardware/protocolParser');
-setInterval(async () => {
-  try {
-    const Device = require('./models/NoSQL/Device');
-    const devices = await Device.find({ status: 'ACTIVE' });
-    devices.forEach((device) => {
-      // Simulate moving around Mumbai coordinates
-      const lat = 19.0760 + (Math.random() - 0.5) * 0.1;
-      const lng = 72.8777 + (Math.random() - 0.5) * 0.1;
-      const speed = Math.floor(Math.random() * 80);
-      io.emit('telemetry_update', {
-        imei: device.imei,
-        vehicleRegistration: device.vehicleRegistration,
-        driverName: device.driverName,
-        location: { lat, lng },
-        speed,
-        ignition: speed > 0,
-        timestamp: new Date()
-      });
+// Telemetry Mock Simulator (opt-in via ENABLE_TELEMETRY_SIMULATOR=true)
+if (process.env.ENABLE_TELEMETRY_SIMULATOR === 'true') {
+  const protocolParser = require('./hardware/protocolParser');
+  setInterval(async () => {
+    try {
+      const Device = require('./models/NoSQL/Device');
+      const devices = await Device.find({ status: 'ACTIVE' });
+      devices.forEach((device) => {
+        // Simulate moving around Mumbai coordinates
+        const lat = 19.0760 + (Math.random() - 0.5) * 0.1;
+        const lng = 72.8777 + (Math.random() - 0.5) * 0.1;
+        const speed = Math.floor(Math.random() * 80);
+        io.emit('telemetry_update', {
+          imei: device.imei,
+          vehicleRegistration: device.vehicleRegistration,
+          driverName: device.driverName,
+          location: { lat, lng },
+          speed,
+          ignition: speed > 0,
+          timestamp: new Date()
+        });
 
-      // Execute Geofence Proximity check
-      protocolParser.processGeofenceProximity(device.vehicleRegistration, lat, lng);
-    });
-  } catch (error) {
-    console.error('Error simulating telemetry:', error);
-  }
-}, 3000);
+        // Execute Geofence Proximity check
+        protocolParser.processGeofenceProximity(device.vehicleRegistration, lat, lng);
+      });
+    } catch (error) {
+      console.error('Error simulating telemetry:', error);
+    }
+  }, 3000);
+}
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {

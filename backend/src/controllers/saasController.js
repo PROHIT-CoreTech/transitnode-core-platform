@@ -6,7 +6,37 @@ const Coupon = require('../models/NoSQL/Coupon');
 const SystemSetting = require('../models/NoSQL/SystemSetting');
 const Testimonial = require('../models/NoSQL/Testimonial');
 const crypto = require('crypto');
-const { verifyWebhookSignature } = require('../config/cashfree');
+const { verifyWebhookSignature, getCashfreeOrder, getCashfreeOrderPayments } = require('../config/cashfree');
+
+const DEFAULT_PLAN_PRICES = {
+  LIFETIME: 450000,
+  PLATINUM: 3999,
+  GOLD: 2499,
+  SILVER: 1499,
+  TRIAL: 0
+};
+
+/** Compute subscription license expiration date for a plan tier. */
+const calculateLicenseExpiry = (planType) => {
+  const expiresAt = new Date();
+  if (planType === 'TRIAL') {
+    expiresAt.setDate(expiresAt.getDate() + 10);
+  } else if (planType === 'LIFETIME') {
+    expiresAt.setFullYear(expiresAt.getFullYear() + 100);
+  } else {
+    expiresAt.setDate(expiresAt.getDate() + 30);
+  }
+  return expiresAt;
+};
+
+/** Resolve authoritative server-side plan price from DB catalog or defaults. */
+const getAuthoritativePlanPrice = async (planType) => {
+  const catalogPlan = await SubscriptionPlan.findOne({ planKey: planType }).lean();
+  if (catalogPlan && typeof catalogPlan.price === 'number') {
+    return catalogPlan.price;
+  }
+  return DEFAULT_PLAN_PRICES[planType] ?? 0;
+};
 
 
 exports.registerTenant = async (req, res) => {
@@ -33,14 +63,7 @@ exports.registerTenant = async (req, res) => {
     const mappedPlanType = upperPlanTier === 'FREE' ? 'TRIAL' : upperPlanTier;
 
     // Set plan-based subscription license expiry
-    const licenseExpiresAt = new Date();
-    if (mappedPlanType === 'TRIAL') {
-      licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 10); // 10 Days Exploration Free Tier
-    } else if (mappedPlanType === 'SILVER' || mappedPlanType === 'GOLD' || mappedPlanType === 'PLATINUM') {
-      licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30); // Monthly (30 Days)
-    } else if (mappedPlanType === 'LIFETIME') {
-      licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 100); // Lifetime Access (Offline/Manual)
-    }
+    const licenseExpiresAt = calculateLicenseExpiry(mappedPlanType);
     
     // Generate the full login URL dynamically based on environment
     const hostHeader = req.headers.host || req.headers.origin || '';
@@ -219,12 +242,7 @@ exports.cashfreeWebhook = async (req, res) => {
         
         if (tenant && tenant.paymentStatus !== 'PAID') {
           // Calculate license expiration based on plan
-          const licenseExpiresAt = new Date();
-          if (tenant.planType === 'LIFETIME') {
-            licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 100);
-          } else if (tenant.planType === 'PLATINUM' || tenant.planType === 'SILVER') {
-            licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30);
-          }
+          const licenseExpiresAt = calculateLicenseExpiry(tenant.planType);
 
           tenant.paymentStatus = 'PAID';
           tenant.licenseExpiresAt = licenseExpiresAt;
@@ -298,15 +316,11 @@ exports.getTenantProfile = async (req, res) => {
     // If payment status is PENDING and it is a paid non-lifetime plan, check Cashfree order directly (fallback/local development)
     if (tenant.paymentStatus === 'PENDING' && tenant.planType !== 'TRIAL' && tenant.planType !== 'LIFETIME') {
       try {
-        const { getCashfreeOrder } = require('../config/cashfree');
         const orderId = `order_tenant_${tenant._id}`;
         const cfOrder = await getCashfreeOrder(orderId);
         
         if (cfOrder && cfOrder.order_status === 'PAID') {
-          const licenseExpiresAt = new Date();
-          if (tenant.planType === 'PLATINUM' || tenant.planType === 'SILVER') {
-            licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30);
-          }
+          const licenseExpiresAt = calculateLicenseExpiry(tenant.planType);
 
           tenant.paymentStatus = 'PAID';
           tenant.licenseExpiresAt = licenseExpiresAt;
@@ -375,7 +389,7 @@ exports.getTenantProfile = async (req, res) => {
 
 exports.processCheckout = async (req, res) => {
   try {
-    const { paymentMethod, amount } = req.body;
+    const { paymentMethod } = req.body;
     // We already have req.user from authGuard
     const tenantId = req.user.tenantId;
 
@@ -388,16 +402,43 @@ exports.processCheckout = async (req, res) => {
       return res.status(400).json({ error: 'Tenant is already marked as PAID' });
     }
 
-    // Extend license based on plan Type
-    const licenseExpiresAt = new Date();
-    if (tenant.planType === 'LIFETIME') {
-      licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 100);
-    } else if (tenant.planType === 'PLATINUM' || tenant.planType === 'SILVER') {
-      licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30);
-    } else {
-      // Default to +30 days if somehow checkout is hit for a free trial
-      licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30);
+    const expectedAmount = await getAuthoritativePlanPrice(tenant.planType);
+    let verifiedAmount = expectedAmount;
+    let resolvedPaymentMethod = paymentMethod || 'CASHFREE_GATEWAY';
+
+    const isPaidOnlinePlan = !['TRIAL', 'LIFETIME'].includes(tenant.planType);
+    const isLocalSim = process.env.NODE_ENV?.toLowerCase() === 'localhost' && !process.env.CASHFREE_CLIENT_ID;
+
+    if (isPaidOnlinePlan && !isLocalSim) {
+      const orderId = `order_tenant_${tenant._id}`;
+      let cfOrder;
+      try {
+        cfOrder = await getCashfreeOrder(orderId);
+      } catch (cfError) {
+        return res.status(402).json({ error: 'Unable to verify payment with Cashfree gateway.' });
+      }
+
+      if (!cfOrder || cfOrder.order_status !== 'PAID') {
+        return res.status(402).json({ error: 'Payment not verified on Cashfree gateway. Please complete payment first.' });
+      }
+
+      verifiedAmount = Number(cfOrder.order_amount) || expectedAmount;
+      try {
+        const payments = await getCashfreeOrderPayments(orderId);
+        const successPayment = Array.isArray(payments)
+          ? payments.find((p) => p.payment_status === 'SUCCESS')
+          : null;
+        if (successPayment?.payment_method) {
+          const methodKey = Object.keys(successPayment.payment_method)[0];
+          if (methodKey) resolvedPaymentMethod = `CASHFREE_${methodKey.toUpperCase()}`;
+        }
+      } catch (payErr) {
+        // Non-fatal: order status itself is already verified as PAID
+      }
     }
+
+    // Extend license based on plan Type
+    const licenseExpiresAt = calculateLicenseExpiry(tenant.planType);
 
     // Update Tenant
     tenant.paymentStatus = 'PAID';
@@ -412,15 +453,15 @@ exports.processCheckout = async (req, res) => {
     });
 
     if (existingTx) {
-      existingTx.amount = amount || existingTx.amount;
-      existingTx.paymentMethod = paymentMethod || existingTx.paymentMethod;
+      existingTx.amount = verifiedAmount || existingTx.amount;
+      existingTx.paymentMethod = resolvedPaymentMethod || existingTx.paymentMethod;
       await existingTx.save();
     } else {
       const transaction = new SubscriptionTransaction({
         tenantId: tenant._id,
         planType: tenant.planType,
-        amount: amount || 0,
-        paymentMethod: paymentMethod || 'unknown'
+        amount: verifiedAmount,
+        paymentMethod: resolvedPaymentMethod
       });
       await transaction.save();
     }
@@ -439,14 +480,9 @@ exports.processCheckout = async (req, res) => {
 exports.updateTenantProfile = async (req, res) => {
   try {
     const tenantId = req.user?.tenantId;
-    console.log('--- DEBUG updateTenantProfile ---');
-    console.log('req.user:', req.user);
-    console.log('tenantId:', tenantId);
-    
     const { companyName, gstin, pan, address, state, stateCode, contactNumber, logoUrl, dominantHexColor } = req.body;
 
     const tenant = await Tenant.findById(tenantId);
-    console.log('Found tenant:', tenant ? tenant._id : 'NOT FOUND');
     if (!tenant) {
       return res.status(404).json({ error: 'Tenant not found' });
     }

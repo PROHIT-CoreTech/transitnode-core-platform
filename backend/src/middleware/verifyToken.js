@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const tenantContext = require('../utils/tenantContext');
 
 module.exports = (req, res, next) => {
   const token = req.header('Authorization')?.split(' ')[1] || req.query.token;
@@ -8,12 +9,16 @@ module.exports = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
-    req.user = decoded; // Contains id and role
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    req.user = decoded; // Contains userId, role, tenantId
     
     // Parse Workspace ID from Headers
     const workspaceId = req.header('x-workspace-id');
     req.workspaceId = (!workspaceId || workspaceId === 'MAIN') ? null : workspaceId;
+
+    if (req.user.tenantId) {
+      return tenantContext.run(req.user.tenantId, () => next());
+    }
 
     next();
   } catch (error) {

@@ -1,8 +1,14 @@
+const mongoose = require('mongoose');
 const Payroll = require('../models/NoSQL/Payroll');
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
 
 exports.calculatePayroll = async (req, res) => {
   const { month } = req.query; // e.g., "2026-05"
+  const tenantId = req.user?.tenantId;
+
+  if (!tenantId) {
+    return res.status(401).json({ success: false, message: 'Unauthorized: Tenant ID missing' });
+  }
   
   if (!month) {
     return res.status(400).json({ success: false, message: 'Month is required (YYYY-MM)' });
@@ -18,6 +24,7 @@ exports.calculatePayroll = async (req, res) => {
     const driverAdvances = await ShipmentLedger.aggregate([
       {
         $match: {
+          tenantId: new mongoose.Types.ObjectId(tenantId),
           'metadata.createdAt': { $gte: startDate, $lt: endDate },
           'accounting.driverAdvanceCash': { $gt: 0 },
           'logistics.transport.driverName': { $exists: true, $ne: '' }
@@ -45,10 +52,11 @@ exports.calculatePayroll = async (req, res) => {
       const totalAdvances = driver.totalAdvance;
       const netPay = DEFAULT_DRIVER_SALARY - totalAdvances;
 
-      // Upsert payroll record
+      // Upsert payroll record scoped to tenant
       const payroll = await Payroll.findOneAndUpdate(
-        { employeeId: driverId, paymentMonth: month },
+        { tenantId, employeeId: driverId, paymentMonth: month },
         {
+          tenantId,
           employeeId: driverId,
           employeeName: driver._id.name,
           role: 'DRIVER',
@@ -75,7 +83,8 @@ exports.calculatePayroll = async (req, res) => {
 exports.getPayroll = async (req, res) => {
   const { month } = req.query;
   try {
-    const filter = month ? { paymentMonth: month } : {};
+    const filter = { tenantId: req.user.tenantId };
+    if (month) filter.paymentMonth = month;
     const records = await Payroll.find(filter).sort({ processedAt: -1 });
     res.status(200).json({ success: true, data: records });
   } catch (error) {
@@ -91,7 +100,7 @@ exports.disbursePayroll = async (req, res) => {
 
   try {
     await Payroll.updateMany(
-      { _id: { $in: ids } },
+      { _id: { $in: ids }, tenantId: req.user.tenantId },
       { $set: { status: 'PAID', paidAt: new Date() } }
     );
     res.status(200).json({ success: true, message: 'Payroll disbursed successfully' });

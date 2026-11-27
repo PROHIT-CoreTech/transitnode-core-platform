@@ -2,15 +2,10 @@ const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
 const Device = require('../models/NoSQL/Device');
 const crypto = require('crypto');
 
-const sendTransitSMS = async (receiverPhone, trackingUrl, publicTrackingToken) => {
-  return new Promise((resolve, reject) => {
+const sendTransitSMS = async (receiverPhone, trackingUrl) => {
+  return new Promise((resolve) => {
     setTimeout(() => {
-      console.log(`\n======================================================`);
-      console.log(`[EXTERNAL SMS GATEWAY MOCK] Dispatching Tracking Link...`);
-      console.log(`To: ${receiverPhone || 'Unknown'}`);
-      console.log(`Message: Your cargo is dispatched and IN_TRANSIT! Track live status here: ${trackingUrl}`);
-      console.log(`[DEBUG LOCAL LINK] http://sarthak.localhost:3001/tracker/${publicTrackingToken}`);
-      console.log(`======================================================\n`);
+      console.log(`[EXTERNAL SMS GATEWAY MOCK] Dispatching tracking link to ${receiverPhone || 'Unknown'}`);
       resolve(true);
     }, 500);
   });
@@ -144,12 +139,8 @@ exports.startTrip = async (req, res) => {
     const trackingUrl = `https://track.transitnode.com/status/${shipment.publicTrackingToken}`;
     try {
       const receiverPhone = shipment.logistics?.receiver?.phone;
-      console.log(`[DEBUG] Attempting to send tracking SMS. receiverPhone: ${receiverPhone || 'undefined'}, publicTrackingToken: ${shipment.publicTrackingToken}`);
       if (receiverPhone) {
-        await sendTransitSMS(receiverPhone, trackingUrl, shipment.publicTrackingToken);
-      } else {
-        console.log(`[WARNING] No receiver phone number found on shipment ${shipment.trackingNumber}. Printing mock SMS to console for local testing.`);
-        await sendTransitSMS('No Recipient Phone (Local Debug Mode)', trackingUrl, shipment.publicTrackingToken);
+        await sendTransitSMS(receiverPhone, trackingUrl);
       }
     } catch (smsError) {
       console.error('Error sending Tracking SMS:', smsError);

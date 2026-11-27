@@ -29,15 +29,13 @@ router.get('/active-trip', verifyToken, async (req, res) => {
     }
 
     const driverPhone = user.mobileNumber || user.username;
-    console.log('[DEBUG] active-trip requested for driverPhone:', driverPhone);
 
     // Find the most recent active trip for this driver
     const activeShipment = await ShipmentLedger.findOne({
+      tenantId: req.user.tenantId,
       'logistics.transport.driverPhone': driverPhone,
       status: { $in: ['READY_FOR_DISPATCH', 'IN_TRANSIT', 'ARRIVED'] }
     }).sort({ 'metadata.createdAt': -1 });
-
-    console.log('[DEBUG] activeShipment found:', !!activeShipment);
 
     if (!activeShipment) {
       return res.status(404).json({ message: 'No active trip found' });
@@ -62,21 +60,29 @@ router.get('/active-trip', verifyToken, async (req, res) => {
 });
 
 // Real: Mobile app calls this to submit the OTP and complete the trip
-router.post('/verify-delivery', verifyToken, async (req, res) => {
+router.post('/verify-delivery', verifyToken, checkRole(['DRIVER', 'ADMIN']), async (req, res) => {
   try {
     const { tripId, otp } = req.body;
+    if (!tripId || !otp) {
+      return res.status(400).json({ message: 'Trip ID and delivery OTP are required' });
+    }
+
     const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
     const Device = require('../models/NoSQL/Device');
     const Driver = require('../models/NoSQL/Driver');
 
-    const shipment = await ShipmentLedger.findOne({ trackingNumber: tripId });
+    const shipment = await ShipmentLedger.findOne({ trackingNumber: tripId, tenantId: req.user.tenantId });
     if (!shipment) {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
-    // In a full production system we would match the generated OTP:
-    // if (shipment.accounting?.generatedDeliveryOtp !== otp) { ... }
-    // For this demo, any 6 digit OTP or the hardcoded 849201 works
+    if (shipment.status === 'DELIVERED') {
+      return res.status(400).json({ message: 'Shipment is already marked as DELIVERED' });
+    }
+
+    if (!shipment.accounting?.generatedDeliveryOtp || shipment.accounting.generatedDeliveryOtp !== String(otp).trim()) {
+      return res.status(400).json({ message: 'Invalid delivery OTP' });
+    }
     
     shipment.status = 'DELIVERED';
     shipment.metadata.closedAt = new Date();
@@ -87,13 +93,13 @@ router.post('/verify-delivery', verifyToken, async (req, res) => {
     const driverPhone = shipment.logistics?.transport?.driverPhone;
 
     if (vehicleReg) {
-      await Device.findOneAndUpdate({ vehicleRegistration: vehicleReg }, { status: 'YARD' });
+      await Device.findOneAndUpdate({ vehicleRegistration: vehicleReg, tenantId: req.user.tenantId }, { status: 'YARD' });
       const io = req.app.get('io');
       if (io) io.emit('location-update', { vehicleId: vehicleReg, status: 'YARD' });
     }
 
     if (driverPhone) {
-      await Driver.findOneAndUpdate({ phone: driverPhone }, { status: 'AVAILABLE' });
+      await Driver.findOneAndUpdate({ phone: driverPhone, tenantId: req.user.tenantId }, { status: 'AVAILABLE' });
     }
 
     return res.status(200).json({ success: true, message: 'Delivery Confirmed', shipment });

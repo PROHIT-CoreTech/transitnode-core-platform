@@ -68,7 +68,11 @@ web_modules/
 # Block configuration profiles from accidentally leaking onto public GitHub repos
 .env
 .env.*
+*-credentials.env
 !.env.example
+*.keystore
+*.jks
+backend/uploads/
 node_modules/
 
 # parcel-bundler cache (https://parceljs.org/)
@@ -143,7 +147,10 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
-# React Build Output
+# React & Mobile Build Output
 frontend/build/
+mobile/build/
+mobile/android/app/build/
+mobile/android/capacitor-cordova-android-plugins/build/
 build/
 

@@ -114,6 +114,11 @@ exports.setupAdmin = async (req, res) => {
       if (!user) return res.status(404).json({ message: 'Admin user not found' });
       if (user.role !== 'ADMIN') return res.status(403).json({ message: 'Only ADMIN can perform initial setup' });
 
+      const tenant = user.tenantId ? await Tenant.findById(user.tenantId) : null;
+      if (tenant && tenant.adminSetupComplete) {
+        return res.status(403).json({ message: 'Admin setup is already complete. Please log in.' });
+      }
+
       const existingUser = await User.findOne({ username, _id: { $ne: userId } });
       if (existingUser) return res.status(400).json({ message: 'Username is already taken' });
 
@@ -126,14 +131,39 @@ exports.setupAdmin = async (req, res) => {
       return res.status(200).json({ message: 'Admin credentials configured successfully' });
 
     } else if (workspaceId && workspaceId !== 'MAIN') {
-      // Scenario B: Workspace ID provided, update existing or create new admin user
+      // Scenario B: Initial setup only — refuse if already completed or unpaid
       const tenant = await Tenant.findById(workspaceId);
       if (!tenant) return res.status(404).json({ message: 'Tenant not found' });
+
+      if (tenant.adminSetupComplete) {
+        return res.status(403).json({ message: 'Admin setup is already complete. Please log in.' });
+      }
+
+      const isPaidOnlinePlan = !['TRIAL', 'LIFETIME'].includes(tenant.planType);
+      const isLocalSim = process.env.NODE_ENV?.toLowerCase() === 'localhost' && !process.env.CASHFREE_CLIENT_ID;
+      if (isPaidOnlinePlan && tenant.paymentStatus !== 'PAID' && !isLocalSim) {
+        try {
+          const { getCashfreeOrder } = require('../config/cashfree');
+          const cfOrder = await getCashfreeOrder(`order_tenant_${tenant._id}`);
+          if (!cfOrder || cfOrder.order_status !== 'PAID') {
+            return res.status(402).json({ message: 'Subscription payment has not been completed.' });
+          }
+          tenant.paymentStatus = 'PAID';
+        } catch (cfErr) {
+          return res.status(402).json({ message: 'Unable to verify subscription payment. Please complete payment first.' });
+        }
+      }
 
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(password, salt);
 
       let adminUser = await User.findOne({ tenantId: tenant._id, role: 'ADMIN' });
+      const existingUser = await User.findOne({
+        username,
+        ...(adminUser ? { _id: { $ne: adminUser._id } } : {})
+      });
+      if (existingUser) return res.status(400).json({ message: 'Username is already taken' });
+
       if (adminUser) {
         adminUser.username = username;
         if (username.includes('@')) adminUser.email = username;
@@ -152,7 +182,9 @@ exports.setupAdmin = async (req, res) => {
       }
 
       tenant.adminSetupComplete = true;
-      tenant.paymentStatus = 'PAID';
+      if (!isPaidOnlinePlan || isLocalSim) {
+        tenant.paymentStatus = 'PAID';
+      }
       await tenant.save();
 
       return res.status(200).json({ 

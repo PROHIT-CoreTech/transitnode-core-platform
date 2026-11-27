@@ -21,6 +21,7 @@ exports.createUser = async (req, res) => {
     const planLimits = {
       'TRIAL': 3,
       'SILVER': 10,
+      'GOLD': 25,
       'PLATINUM': 999999, // Unlimited
       'LIFETIME': 999999 // Unlimited
     };
@@ -804,7 +805,7 @@ exports.getSubscriptionDetails = async (req, res) => {
 exports.updateSubscriptionPlan = async (req, res) => {
   try {
     const { planType } = req.body;
-    if (!['TRIAL', 'SILVER', 'PLATINUM', 'LIFETIME'].includes(planType)) {
+    if (!['TRIAL', 'SILVER', 'GOLD', 'PLATINUM', 'LIFETIME'].includes(planType)) {
       return res.status(400).json({ message: 'Invalid plan type' });
     }
     
@@ -817,10 +818,8 @@ exports.updateSubscriptionPlan = async (req, res) => {
     const licenseExpiresAt = new Date();
     if (planType === 'LIFETIME') {
       licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 100);
-    } else if (planType === 'PLATINUM') {
-      licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 5);
-    } else if (planType === 'SILVER') {
-      licenseExpiresAt.setFullYear(licenseExpiresAt.getFullYear() + 3);
+    } else if (planType === 'PLATINUM' || planType === 'GOLD' || planType === 'SILVER') {
+      licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 30);
     } else {
       licenseExpiresAt.setDate(licenseExpiresAt.getDate() + 10); // Trial fallback
     }

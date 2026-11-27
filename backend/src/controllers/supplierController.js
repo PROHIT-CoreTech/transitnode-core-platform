@@ -23,10 +23,9 @@ exports.createSupplier = async (req, res) => {
     } = req.body;
     
     // Verify Tenant Plan
-    console.log('CREATE SUPPLIER - req.user:', req.user);
     const tenantId = req.user.tenantId || (req.user.user && req.user.user.tenantId);
     if (!tenantId) {
-      return res.status(401).json({ error: 'Tenant context could not be resolved from token', userPayload: req.user });
+      return res.status(401).json({ error: 'Tenant context could not be resolved from token' });
     }
 
     const tenant = await Tenant.findById(tenantId);
@@ -84,9 +83,8 @@ exports.createSupplier = async (req, res) => {
 
 exports.getSuppliers = async (req, res) => {
   try {
-    console.log('GET SUPPLIERS - req.user:', req.user);
     const tenantId = req.user.tenantId || (req.user.user && req.user.user.tenantId);
-    if (!tenantId) return res.status(401).json({ error: 'Unauthorized: No tenant in token', userPayload: req.user });
+    if (!tenantId) return res.status(401).json({ error: 'Unauthorized: No tenant in token' });
 
     const companyId = req.workspaceId;
     const query = { tenantId: tenantId };

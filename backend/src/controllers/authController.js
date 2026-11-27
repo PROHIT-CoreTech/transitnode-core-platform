@@ -4,10 +4,26 @@ const User = require('../models/NoSQL/User');
 
 exports.register = async (req, res) => {
   try {
-    const { email, password, name, role, mobileNumber } = req.body;
-    
-    // Check if user exists
-    const existingUser = await User.findOne({ $or: [{ email }, { mobileNumber: mobileNumber || '---' }] });
+    const { email, password, name, mobileNumber, subdomain } = req.body;
+
+    if (!subdomain) {
+      return res.status(400).json({ message: 'Workspace subdomain is required for registration' });
+    }
+
+    const Tenant = require('../models/NoSQL/Tenant');
+    const tenant = await Tenant.findOne({ customSubdomain: subdomain.trim() });
+    if (!tenant) {
+      return res.status(404).json({ message: 'Workspace not found' });
+    }
+    if (tenant.isSuspended) {
+      return res.status(403).json({ message: 'This tenant account has been suspended by the administrator.' });
+    }
+
+    // Check if user exists within tenant
+    const existingUser = await User.findOne({
+      tenantId: tenant._id,
+      $or: [{ email }, { mobileNumber: mobileNumber || '---' }]
+    });
     if (existingUser) {
       return res.status(400).json({ message: 'User with this email or mobile number already exists' });
     }
@@ -16,13 +32,14 @@ exports.register = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // Save user
+    // Save user with non-privileged default role
     const newUser = await User.create({
+      tenantId: tenant._id,
       email,
       mobileNumber,
       password: hashedPassword,
       name,
-      role: role || 'OPERATION_EXECUTIVE'
+      role: 'OPERATION_EXECUTIVE'
     });
 
     res.status(201).json({ message: 'User created successfully', user: { id: newUser._id, email: newUser.email, name: newUser.name, role: newUser.role } });
