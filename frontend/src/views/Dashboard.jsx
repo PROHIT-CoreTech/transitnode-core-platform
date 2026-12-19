@@ -3,12 +3,12 @@ import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
 import { TenantBrandingContext } from '../context/TenantBrandingContext';
 import IntakeDashboard from './Receptionist/IntakeDashboard';
+import ActiveManifests from './Receptionist/ActiveManifests';
 import BillingDashboard from './Accountant/BillingDashboard';
 import AccountantPayroll from './Accountant/AccountantPayroll';
 import BookkeepingDashboard from './Accountant/BookkeepingDashboard';
 import BankMatchingDashboard from './Accountant/BankMatchingDashboard';
 import OutstandingDashboard from './Accountant/OutstandingDashboard';
-import YardArrivals from './GateOperations/YardArrivals';
 import { Navigate } from 'react-router-dom';
 import DailyRunSheet from './Admin/DailyRunSheet';
 
@@ -81,18 +81,18 @@ const Dashboard = () => {
                 Shipment Intake
               </button>
               <button 
-                onClick={() => setReceptionistTab('YARD')}
+                onClick={() => setReceptionistTab('BACK_DATE_ENTRY')}
                 style={{
-                  background: receptionistTab === 'YARD' ? 'rgba(176, 38, 255, 0.2)' : 'transparent',
-                  border: receptionistTab === 'YARD' ? '1px solid var(--accent-purple)' : '1px solid transparent',
-                  color: receptionistTab === 'YARD' ? 'var(--accent-purple)' : 'var(--text-secondary)',
+                  background: receptionistTab === 'BACK_DATE_ENTRY' ? 'rgba(249, 115, 22, 0.2)' : 'transparent',
+                  border: receptionistTab === 'BACK_DATE_ENTRY' ? '1px solid #f97316' : '1px solid transparent',
+                  color: receptionistTab === 'BACK_DATE_ENTRY' ? '#fb923c' : 'var(--text-secondary)',
                   padding: '8px 16px',
                   borderRadius: '6px',
                   cursor: 'pointer',
-                  fontWeight: receptionistTab === 'YARD' ? 'bold' : 'normal'
+                  fontWeight: receptionistTab === 'BACK_DATE_ENTRY' ? 'bold' : 'normal'
                 }}
               >
-                Yard Arrivals & OTP
+                Back Date Entry
               </button>
               <button 
                 onClick={() => setReceptionistTab('RUN_SHEET')}
@@ -108,10 +108,25 @@ const Dashboard = () => {
               >
                 Daily Run Sheet
               </button>
+              <button 
+                onClick={() => setReceptionistTab('ACTIVE_MANIFEST')}
+                style={{
+                  background: receptionistTab === 'ACTIVE_MANIFEST' ? 'rgba(16, 185, 129, 0.2)' : 'transparent',
+                  border: receptionistTab === 'ACTIVE_MANIFEST' ? '1px solid #10b981' : '1px solid transparent',
+                  color: receptionistTab === 'ACTIVE_MANIFEST' ? '#34d399' : 'var(--text-secondary)',
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: receptionistTab === 'ACTIVE_MANIFEST' ? 'bold' : 'normal'
+                }}
+              >
+                MIS Report
+              </button>
             </div>
-            {receptionistTab === 'INTAKE' && <IntakeDashboard />}
-            {receptionistTab === 'YARD' && <YardArrivals />}
+            {receptionistTab === 'INTAKE' && <IntakeDashboard key="intake" />}
+            {receptionistTab === 'BACK_DATE_ENTRY' && <IntakeDashboard key="back-date" isBackDateEntry={true} />}
             {receptionistTab === 'RUN_SHEET' && <DailyRunSheet workspaces={workspaces} suppliers={suppliers} isOperator={true} />}
+            {receptionistTab === 'ACTIVE_MANIFEST' && <ActiveManifests workspaces={workspaces} />}
           </div>
         );
       case 'ACCOUNTANT':

@@ -59,6 +59,9 @@ exports.updateUser = async (req, res) => {
     });
   } catch (error) {
     console.error(error);
+    if (error.code === 11000) {
+      return res.status(400).json({ message: 'Email, username, or mobile number is already in use by another user.' });
+    }
     res.status(500).json({ message: 'Server error updating user' });
   }
 };
@@ -67,6 +70,9 @@ exports.updateUser = async (req, res) => {
 exports.deleteUser = async (req, res) => {
   try {
     const { id } = req.params;
+    if (String(id) === String(req.user.userId)) {
+      return res.status(400).json({ message: 'You cannot delete your own logged-in account.' });
+    }
     const user = await User.findOneAndDelete({ _id: id, tenantId: req.user.tenantId });
     
     if (!user) {

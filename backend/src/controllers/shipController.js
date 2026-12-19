@@ -1,4 +1,6 @@
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
+const DailyRunSheet = require('../models/NoSQL/DailyRunSheet');
+const exceljs = require('exceljs');
 const https = require('https');
 
 const geocodeAddress = (address) => {
@@ -72,6 +74,35 @@ const geocodeAddress = (address) => {
   });
 };
 
+const parseEntryDateTime = (entryDate, entryTime) => {
+  if (!entryDate || typeof entryDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate.trim())) {
+    return null;
+  }
+  const cleanDate = entryDate.trim();
+  let cleanTime = '10:00';
+  if (entryTime !== undefined && entryTime !== null && String(entryTime).trim() !== '') {
+    const candidateTime = String(entryTime).trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(candidateTime)) {
+      return { error: 'Invalid Entry Time provided. Use HH:MM (24-hour format).' };
+    }
+    cleanTime = candidateTime;
+  }
+  const parsed = new Date(`${cleanDate}T${cleanTime}:00+05:30`);
+  if (isNaN(parsed.getTime())) {
+    return { error: 'Invalid Entry Date provided.' };
+  }
+  // Reject calendar overflows like 2026-02-31 rolling over to 2026-03-03
+  const roundTripIST = parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  if (roundTripIST !== cleanDate) {
+    return { error: 'Invalid calendar date provided.' };
+  }
+  const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  if (cleanDate > todayIST) {
+    return { error: 'Entry Date cannot be a future date.' };
+  }
+  return { date: parsed };
+};
+
 exports.createShipment = async (req, res) => {
   try {
     const { 
@@ -79,8 +110,15 @@ exports.createShipment = async (req, res) => {
       receiverName, receiverPhone, receiverAddress, receiverGstin, receiverPostalCode, receiverSelfCollect, receiverClientCode,
       weight_kg, dimensions, actualWeight, chargedWeight, packingType, fragile, 
       invoiceNo, invoiceDate, invoiceValue, ewayBillNo, riskCoverage,
-      vehicleNumber, parentVehicleNumber, vehicleType, driverName, driverPhone, origin, destination, commodityType 
+      vehicleNumber, parentVehicleNumber, vehicleType, driverName, driverPhone, origin, destination, commodityType,
+      entryDate, entryTime
     } = req.body;
+
+    const entryResult = parseEntryDateTime(entryDate, entryTime);
+    if (entryResult?.error) {
+      return res.status(400).json({ message: entryResult.error });
+    }
+    const effectiveCreatedAt = entryResult?.date || new Date();
 
     const isFlipkartSelected = receiverName && (
       receiverName.toLowerCase().includes('flipkart') ||
@@ -130,7 +168,9 @@ exports.createShipment = async (req, res) => {
       lrCopyUrl: req.body.isMonthlyInvoice ? 'MONTHLY_INVOICE' : 'ONLINE',
       podStatus: 'COLLECTED',
       metadata: {
-        receptionistId: req.user?.id
+        receptionistId: req.user?.userId || req.user?.id,
+        createdAt: effectiveCreatedAt,
+        updatedAt: effectiveCreatedAt
       },
       logistics: {
         sender: { 
@@ -160,7 +200,7 @@ exports.createShipment = async (req, res) => {
           packingType,
           fragile: fragile === 'true' || fragile === true,
           invoiceNo: trackingNumber,
-          invoiceDate: new Date(),
+          invoiceDate: effectiveCreatedAt,
           invoiceValue: Number(invoiceValue) || 0,
           ewayBillNo,
           riskCoverage: riskCoverage || 'OWNERS'
@@ -217,8 +257,18 @@ exports.updateShipment = async (req, res) => {
       senderCompany, senderName, senderPhone, senderAddress, senderGstin, senderPostalCode, senderDropOff,
       receiverName, receiverPhone, receiverAddress, receiverGstin, receiverPostalCode, receiverSelfCollect, receiverClientCode,
       weight_kg, dimensions, actualWeight, chargedWeight, packingType, fragile, invoiceValue, ewayBillNo, riskCoverage,
-      vehicleNumber, parentVehicleNumber, vehicleType, driverName, driverPhone, origin, destination, commodityType
+      vehicleNumber, parentVehicleNumber, vehicleType, driverName, driverPhone, origin, destination, commodityType,
+      entryDate, entryTime
     } = req.body;
+
+    const entryResult = parseEntryDateTime(entryDate, entryTime);
+    if (entryResult?.error) {
+      return res.status(400).json({ message: entryResult.error });
+    }
+    if (entryResult?.date) {
+      if (!shipment.metadata) shipment.metadata = {};
+      shipment.metadata.createdAt = entryResult.date;
+    }
 
     const baseRateApplied = Number(req.body.baseRateApplied) || shipment.accounting?.baseRateApplied || 0;
     
@@ -267,7 +317,7 @@ exports.updateShipment = async (req, res) => {
         packingType,
         fragile: fragile === 'true' || fragile === true,
         invoiceNo: shipment.logistics?.package?.invoiceNo || trackingId,
-        invoiceDate: shipment.logistics?.package?.invoiceDate || new Date(),
+        invoiceDate: entryResult?.date || shipment.logistics?.package?.invoiceDate || new Date(),
         invoiceValue: Number(invoiceValue) || 0,
         ewayBillNo,
         riskCoverage: riskCoverage || 'OWNERS'
@@ -307,51 +357,252 @@ exports.updateShipment = async (req, res) => {
   }
 };
 
+const normalizeVehicleKey = (val) => String(val || '').replace(/[\s-]+/g, '').toUpperCase();
+const toISTDateKey = (value) => {
+  if (!value) return '';
+  return new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+};
+
+const getRunSheetLookup = async (tenantId) => {
+  const runSheets = await DailyRunSheet.find({ tenantId }).sort({ date: -1, createdAt: -1 });
+  const exactMap = new Map();
+  runSheets.forEach((rs) => {
+    const vKey = normalizeVehicleKey(rs.vehicleNumber);
+    if (!vKey || !rs.date) return;
+    const key = `${vKey}__${rs.date}`;
+    if (!exactMap.has(key)) {
+      exactMap.set(key, rs);
+    }
+  });
+  return (ship) => {
+    const vKey = normalizeVehicleKey(ship.logistics?.transport?.vehicleNumber);
+    const dateKey = toISTDateKey(ship.metadata?.createdAt);
+    return vKey && dateKey ? exactMap.get(`${vKey}__${dateKey}`) || null : null;
+  };
+};
+
+const buildTimeRangeFilter = (timeRange, customStart, customEnd) => {
+  const now = new Date();
+  const todayIST = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  if (timeRange === 'custom' && customStart && customEnd) {
+    const startStr = /^\d{4}-\d{2}-\d{2}$/.test(customStart) ? `${customStart}T00:00:00+05:30` : customStart;
+    const endStr = /^\d{4}-\d{2}-\d{2}$/.test(customEnd) ? `${customEnd}T23:59:59.999+05:30` : `${customEnd}T23:59:59.999Z`;
+    return {
+      $gte: new Date(startStr),
+      $lte: new Date(endStr)
+    };
+  }
+
+  if (!timeRange || timeRange === 'all') {
+    return null;
+  }
+
+  if (timeRange === 'day') {
+    return { $gte: new Date(`${todayIST}T00:00:00+05:30`) };
+  }
+
+  if (timeRange === 'yesterday') {
+    const todayStart = new Date(`${todayIST}T00:00:00+05:30`);
+    const yestStart = new Date(todayStart.getTime() - 24 * 60 * 60 * 1000);
+    const yestEnd = new Date(todayStart.getTime() - 1);
+    return { $gte: yestStart, $lte: yestEnd };
+  }
+
+  const startDate = new Date(`${todayIST}T00:00:00+05:30`);
+  if (timeRange === 'week') {
+    startDate.setDate(startDate.getDate() - 7);
+  } else if (timeRange === '10days') {
+    startDate.setDate(startDate.getDate() - 10);
+  } else if (timeRange === '15days') {
+    startDate.setDate(startDate.getDate() - 15);
+  } else if (timeRange === 'month') {
+    startDate.setMonth(startDate.getMonth() - 1);
+  } else if (timeRange === '6month') {
+    startDate.setMonth(startDate.getMonth() - 6);
+  } else if (timeRange === 'year') {
+    startDate.setFullYear(startDate.getFullYear() - 1);
+  } else {
+    return null;
+  }
+  return { $gte: startDate };
+};
+
+const buildShipmentQuery = (req) => {
+  const { timeRange, billingCycle, startDate, endDate, receiverName } = req.query;
+  const query = {};
+  const dateFilter = buildTimeRangeFilter(timeRange, startDate, endDate);
+  if (dateFilter) {
+    query['metadata.createdAt'] = dateFilter;
+  }
+
+  if (billingCycle && billingCycle !== 'ALL') {
+    if (billingCycle === 'DAILY') {
+      query['accounting.billingCycle'] = { $ne: 'MONTHLY' };
+    } else if (billingCycle === 'MONTHLY') {
+      query['accounting.billingCycle'] = 'MONTHLY';
+    }
+  }
+
+  if (receiverName && receiverName.trim() && receiverName !== 'ALL') {
+    const escapedReceiver = receiverName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    query['logistics.receiver.name'] = { $regex: `^${escapedReceiver}$`, $options: 'i' };
+  }
+
+  query.tenantId = req.user.tenantId;
+  if (req.workspaceId) {
+    query.companyId = req.workspaceId;
+  }
+  return query;
+};
+
 exports.listShipments = async (req, res) => {
   try {
-    const { timeRange, billingCycle } = req.query;
-    let query = {};
-    const now = new Date();
-
-    if (timeRange === 'custom' && req.query.startDate && req.query.endDate) {
-      query['metadata.createdAt'] = {
-        $gte: new Date(req.query.startDate),
-        $lte: new Date(req.query.endDate + 'T23:59:59.999Z') // include full end day
-      };
-    } else if (timeRange && timeRange !== 'all') {
-      let startDate = new Date();
-      if (timeRange === 'day') {
-        startDate.setHours(0, 0, 0, 0); // Today from midnight
-      } else if (timeRange === 'week') {
-        startDate.setDate(now.getDate() - 7);
-      } else if (timeRange === 'month') {
-        startDate.setMonth(now.getMonth() - 1);
-      } else if (timeRange === '6month') {
-        startDate.setMonth(now.getMonth() - 6);
-      } else if (timeRange === 'year') {
-        startDate.setFullYear(now.getFullYear() - 1);
-      }
-      query['metadata.createdAt'] = { $gte: startDate };
-    }
-
-    if (billingCycle && billingCycle !== 'ALL') {
-      if (billingCycle === 'DAILY') {
-        query['accounting.billingCycle'] = { $ne: 'MONTHLY' };
-      } else if (billingCycle === 'MONTHLY') {
-        query['accounting.billingCycle'] = 'MONTHLY';
-      }
-    }
-
+    const { timeRange } = req.query;
+    const query = buildShipmentQuery(req);
     const limitCount = timeRange === 'all' ? 100 : 500;
-    query.tenantId = req.user.tenantId;
-    if (req.workspaceId) {
-      query.companyId = req.workspaceId;
-    }
     const shipments = await ShipmentLedger.find(query).sort({ 'metadata.createdAt': -1 }).limit(limitCount);
-    res.status(200).json({ shipments });
+    const findRunSheet = await getRunSheetLookup(req.user.tenantId);
+    const enrichedShipments = shipments.map((ship) => {
+      const obj = ship.toObject();
+      const matchedRs = findRunSheet(ship);
+      obj.vendorDetails = matchedRs
+        ? {
+            vendorName: matchedRs.transport || '',
+            vehicleOwnership: matchedRs.vehicleOwnershipType || '',
+            driverType: matchedRs.driverType || '',
+            parentVehicleNumber: matchedRs.parentVehicleNumber || '',
+            freight: Number(matchedRs.freight || 0),
+            dcmCharges: Number(matchedRs.dcmCharges || 0),
+            tollAmt: Number(matchedRs.tollAmt || 0),
+            totalAmt: Number(matchedRs.totalAmt || 0)
+          }
+        : null;
+      return obj;
+    });
+    res.status(200).json({ shipments: enrichedShipments });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error fetching shipments' });
+  }
+};
+
+exports.exportShipments = async (req, res) => {
+  try {
+    const { timeRange } = req.query;
+    const query = buildShipmentQuery(req);
+    const shipments = await ShipmentLedger.find(query).sort({ 'metadata.createdAt': -1 }).limit(500);
+    const findRunSheet = await getRunSheetLookup(req.user.tenantId);
+
+    const workbook = new exceljs.Workbook();
+    workbook.creator = 'TransitNode ERP';
+    workbook.created = new Date();
+
+    const sheet = workbook.addWorksheet('MIS Report');
+    sheet.columns = [
+      { header: 'Date', key: 'date', width: 15 },
+      { header: 'Time', key: 'time', width: 15 },
+      { header: 'Tracking Number', key: 'trackingNumber', width: 20 },
+      { header: 'Status', key: 'status', width: 16 },
+      { header: 'Sender Company', key: 'senderCompany', width: 26 },
+      { header: 'Sender Name', key: 'senderName', width: 22 },
+      { header: 'Sender Phone', key: 'senderPhone', width: 16 },
+      { header: 'Receiver Name', key: 'receiverName', width: 24 },
+      { header: 'Receiver Phone', key: 'receiverPhone', width: 16 },
+      { header: 'Origin', key: 'origin', width: 18 },
+      { header: 'Destination', key: 'destination', width: 20 },
+      { header: 'Vehicle Number', key: 'vehicleNumber', width: 18 },
+      { header: 'Parent Vehicle No', key: 'parentVehicleNumber', width: 18 },
+      { header: 'Vehicle Type', key: 'vehicleType', width: 18 },
+      { header: 'Driver Name', key: 'driverName', width: 20 },
+      { header: 'Driver Phone', key: 'driverPhone', width: 16 },
+      { header: 'Vendor Name', key: 'vendorName', width: 22 },
+      { header: 'Vehicle Ownership', key: 'vehicleOwnership', width: 18 },
+      { header: 'Driver Type', key: 'driverType', width: 16 },
+      { header: 'Vendor Freight (INR)', key: 'vendorFreight', width: 20 },
+      { header: 'Vendor DCM Charges (INR)', key: 'vendorDcm', width: 22 },
+      { header: 'Vendor Toll Amt (INR)', key: 'vendorToll', width: 20 },
+      { header: 'Vendor Total Amt (INR)', key: 'vendorTotal', width: 20 },
+      { header: 'Commodity Description', key: 'commodityType', width: 24 },
+      { header: 'Base Rate (INR)', key: 'baseRate', width: 16 },
+      { header: 'POD Status', key: 'podStatus', width: 14 }
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E293B' }
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'left' };
+    headerRow.height = 22;
+
+    shipments.forEach((ship) => {
+      const createdAt = ship.metadata?.createdAt ? new Date(ship.metadata.createdAt) : null;
+      const dateStr = createdAt
+        ? createdAt.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' })
+        : '';
+      const timeStr = createdAt
+        ? createdAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase()
+        : '';
+
+      const matchedRs = findRunSheet(ship);
+
+      const row = sheet.addRow({
+        date: dateStr,
+        time: timeStr,
+        trackingNumber: ship.trackingNumber || '',
+        status: ship.status || '',
+        senderCompany: ship.logistics?.sender?.company || '',
+        senderName: ship.logistics?.sender?.name || '',
+        senderPhone: String(ship.logistics?.sender?.phone || ''),
+        receiverName: ship.logistics?.receiver?.name || '',
+        receiverPhone: String(ship.logistics?.receiver?.phone || ''),
+        origin: ship.logistics?.transport?.origin || '',
+        destination: ship.logistics?.transport?.destination || '',
+        vehicleNumber: ship.logistics?.transport?.vehicleNumber || '',
+        parentVehicleNumber: ship.logistics?.transport?.parentVehicleNumber || matchedRs?.parentVehicleNumber || 'N/A',
+        vehicleType: ship.logistics?.transport?.vehicleType || '',
+        driverName: ship.logistics?.transport?.driverName || '',
+        driverPhone: String(ship.logistics?.transport?.driverPhone || ''),
+        vendorName: matchedRs?.transport || 'N/A',
+        vehicleOwnership: matchedRs?.vehicleOwnershipType || 'N/A',
+        driverType: matchedRs?.driverType || 'N/A',
+        vendorFreight: matchedRs ? Number(matchedRs.freight || 0) : 'N/A',
+        vendorDcm: matchedRs ? Number(matchedRs.dcmCharges || 0) : 'N/A',
+        vendorToll: matchedRs ? Number(matchedRs.tollAmt || 0) : 'N/A',
+        vendorTotal: matchedRs ? Number(matchedRs.totalAmt || 0) : 'N/A',
+        commodityType: ship.logistics?.transport?.commodityType || '',
+        baseRate: Number(ship.accounting?.baseRateApplied || 0),
+        podStatus: ship.podStatus || 'PENDING'
+      });
+
+      row.getCell('date').numFmt = '@';
+      row.getCell('time').numFmt = '@';
+      row.getCell('senderPhone').numFmt = '@';
+      row.getCell('receiverPhone').numFmt = '@';
+      row.getCell('driverPhone').numFmt = '@';
+      row.getCell('baseRate').numFmt = '#,##0.00';
+      row.getCell('baseRate').alignment = { horizontal: 'right' };
+      ['vendorFreight', 'vendorDcm', 'vendorToll', 'vendorTotal'].forEach((key) => {
+        if (matchedRs) {
+          row.getCell(key).numFmt = '#,##0.00';
+          row.getCell(key).alignment = { horizontal: 'right' };
+        }
+      });
+    });
+
+    const safeFilterLabel = String(timeRange || 'all').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'all';
+    const fileDate = new Date().toISOString().split('T')[0];
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="mis_report_${safeFilterLabel}_${fileDate}.xlsx"`);
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Error exporting shipments:', error);
+    res.status(500).json({ message: 'Server error exporting shipments' });
   }
 };
 
