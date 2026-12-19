@@ -29,6 +29,12 @@ exports.getUserById = async (req, res) => {
   }
 };
 
+const LEGACY_ROLE_MAP = {
+  OPERATION: 'OPERATION_EXECUTIVE',
+  OPERATOR: 'OPERATION_EXECUTIVE',
+  RECEPTIONIST: 'OPERATION_EXECUTIVE'
+};
+
 // PUT /api/users/:id
 exports.updateUser = async (req, res) => {
   try {
@@ -40,13 +46,18 @@ exports.updateUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    if (email) user.email = email;
-    if (name) user.name = name;
-    if (role) user.role = role;
-    if (username) user.username = username;
-    if (mobileNumber) user.mobileNumber = mobileNumber;
+    if (email) user.email = email.trim();
+    if (name) user.name = name.trim();
+    if (role) {
+      const normalizedRole = String(role).trim().toUpperCase();
+      user.role = LEGACY_ROLE_MAP[normalizedRole] || normalizedRole;
+    } else if (user.role && LEGACY_ROLE_MAP[user.role]) {
+      user.role = LEGACY_ROLE_MAP[user.role];
+    }
+    if (username) user.username = username.trim();
+    if (mobileNumber) user.mobileNumber = mobileNumber.trim();
 
-    if (password) {
+    if (password && String(password).trim()) {
       const salt = await bcrypt.genSalt(10);
       user.password = await bcrypt.hash(password, salt);
     }
@@ -58,9 +69,16 @@ exports.updateUser = async (req, res) => {
       user: { id: user._id, email: user.email, name: user.name, role: user.role, username: user.username, mobileNumber: user.mobileNumber } 
     });
   } catch (error) {
-    console.error(error);
+    console.error('Error updating user:', error);
     if (error.code === 11000) {
       return res.status(400).json({ message: 'Email, username, or mobile number is already in use by another user.' });
+    }
+    if (error.name === 'ValidationError') {
+      const details = Object.values(error.errors || {}).map((e) => e.message).join(' ');
+      return res.status(400).json({ message: details || 'Invalid user data.' });
+    }
+    if (error.name === 'CastError') {
+      return res.status(400).json({ message: 'Invalid user ID.' });
     }
     res.status(500).json({ message: 'Server error updating user' });
   }
