@@ -672,13 +672,19 @@ const AdminDashboard = () => {
   };
 
   const handleEditUserClick = (usr) => {
+    const legacyRoleMap = {
+      OPERATION: 'OPERATION_EXECUTIVE',
+      OPERATOR: 'OPERATION_EXECUTIVE',
+      RECEPTIONIST: 'OPERATION_EXECUTIVE'
+    };
+    const normalizedRole = legacyRoleMap[usr.role] || usr.role || 'OPERATION_EXECUTIVE';
     setEditingUserId(usr._id);
     setUserForm({
       name: usr.name || '',
       email: usr.email || '',
       mobileNumber: usr.mobileNumber || '',
       password: '',
-      role: usr.role || 'OPERATION_EXECUTIVE'
+      role: normalizedRole
     });
   };
 
