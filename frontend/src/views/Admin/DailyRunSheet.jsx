@@ -354,6 +354,7 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
                 <select name="vehicleOwnershipType" value={formData.vehicleOwnershipType} onChange={handleChange} className="w-full border-slate-300 rounded-md p-2 text-sm border focus:ring-indigo-500 bg-white text-slate-900">
                   <option value="Adhoc">Adhoc</option>
                   <option value="Regular">Regular</option>
+                  <option value="Replacement">Replacement</option>
                 </select>
               </div>
               <div>

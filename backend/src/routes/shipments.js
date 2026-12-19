@@ -35,6 +35,9 @@ router.get('/', verifyToken, shipController.listShipments);
 // GET /api/shipments/stats
 router.get('/stats', verifyToken, shipController.getStats);
 
+// GET /api/shipments/export (formatted Excel .xlsx export)
+router.get('/export', verifyToken, checkRole(['OPERATION_EXECUTIVE', 'ADMIN', 'OPERATION', 'ACCOUNTANT']), shipController.exportShipments);
+
 // GET /api/shipments/invoices/pending (Requires Accountant/Admin)
 router.get('/invoices/pending', verifyToken, checkRole(['ACCOUNTANT', 'ADMIN']), shipController.getPendingInvoices);
 

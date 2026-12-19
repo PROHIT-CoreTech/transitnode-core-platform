@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import LorryReceiptModal from '../../components/LorryReceiptModal';
 
-const IntakeDashboard = () => {
+const IntakeDashboard = ({ isBackDateEntry = false }) => {
+  const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const [entryDate, setEntryDate] = useState(todayIST);
+  const [entryTime, setEntryTime] = useState('10:00');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [recentShipments, setRecentShipments] = useState([]);
@@ -61,7 +64,7 @@ const IntakeDashboard = () => {
     fetchRunSheets();
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
-  }, [manifestFilter, customStartDate, customEndDate]);
+  }, [manifestFilter, customStartDate, customEndDate, isBackDateEntry, entryDate]);
 
   useEffect(() => {
     const fetchRateCard = async () => {
@@ -168,46 +171,46 @@ const IntakeDashboard = () => {
     }
   };
 
-  const handleExportCSV = () => {
+  const handleExportExcel = async () => {
     if (recentShipments.length === 0) return;
-    const headers = [
-      'Tracking Number', 'Status', 'Sender Name', 'Sender Phone', 
-      'Receiver Name', 'Receiver Phone', 'Origin', 'Destination', 
-      'Vehicle Number', 'Vehicle Type', 'Driver Name', 'Driver Phone', 
-      'Commodity Description', 'Base Rate (INR)', 'POD Status'
-    ];
-    const rows = recentShipments.map(ship => [
-      ship.trackingNumber,
-      ship.status,
-      ship.logistics?.sender?.name || '',
-      ship.logistics?.sender?.phone || '',
-      ship.logistics?.receiver?.name || '',
-      ship.logistics?.receiver?.phone || '',
-      ship.logistics?.transport?.origin || '',
-      ship.logistics?.transport?.destination || '',
-      ship.logistics?.transport?.vehicleNumber || '',
-      ship.logistics?.transport?.vehicleType || '',
-      ship.logistics?.transport?.driverName || '',
-      ship.logistics?.transport?.driverPhone || '',
-      ship.logistics?.transport?.commodityType || '',
-      ship.accounting?.baseRateApplied || 0,
-      ship.podStatus || 'PENDING'
-    ]);
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(','), ...rows.map(e => e.map(val => `"${String(val).replace(/"/g, '""')}"`).join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `daily_manifest_export_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      const token = localStorage.getItem('token');
+      let url = `/api/shipments/export?timeRange=${isBackDateEntry ? 'custom' : manifestFilter}`;
+      if (isBackDateEntry) {
+        url += `&startDate=${entryDate}&endDate=${entryDate}`;
+      } else if (manifestFilter === 'custom') {
+        url += `&startDate=${customStartDate}&endDate=${customEndDate}`;
+      }
+      const res = await axios.get(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        responseType: 'blob'
+      });
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const exportName = isBackDateEntry
+        ? `daily_manifest_export_${entryDate}.xlsx`
+        : `daily_manifest_export_${manifestFilter}_${new Date().toISOString().split('T')[0]}.xlsx`;
+      link.setAttribute('href', blobUrl);
+      link.setAttribute('download', exportName);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      console.error('Error exporting manifest:', err);
+      setError('Failed to export manifest.');
+    }
   };
 
   const fetchRecentShipments = async () => {
     try {
-      let url = `/api/shipments?timeRange=${manifestFilter}`;
-      if (manifestFilter === 'custom') {
+      let url = `/api/shipments?timeRange=${isBackDateEntry ? 'custom' : manifestFilter}`;
+      if (isBackDateEntry) {
+        url += `&startDate=${entryDate}&endDate=${entryDate}`;
+      } else if (manifestFilter === 'custom') {
         url += `&startDate=${customStartDate}&endDate=${customEndDate}`;
       }
       const response = await axios.get(url);
@@ -241,6 +244,11 @@ const IntakeDashboard = () => {
   };
 
   const populateForm = (ship) => {
+    if (isBackDateEntry && ship.metadata?.createdAt) {
+      const dt = new Date(ship.metadata.createdAt);
+      setEntryDate(dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+      setEntryTime(dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }));
+    }
     setFormData({
       senderCompany: ship.logistics?.sender?.company || '',
       senderName: ship.logistics?.sender?.name || '',
@@ -553,12 +561,19 @@ const IntakeDashboard = () => {
         }
       }
 
+      if (isBackDateEntry && !entryDate) {
+        setError('Please select a Back Entry Date.');
+        setLoading(false);
+        return;
+      }
+
       const token = localStorage.getItem('token');
       const payload = { 
         ...formData, 
         senderCompanyAddress: selectedCompanyObj?.address || formData.senderAddress,
         isMonthlyInvoice, 
-        baseRateApplied: calculatedBaseRate 
+        baseRateApplied: calculatedBaseRate,
+        ...(isBackDateEntry ? { entryDate, entryTime } : {})
       };
 
       let response;
@@ -612,10 +627,25 @@ const IntakeDashboard = () => {
       {/* Header Area */}
       <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-purple-500 tracking-tight">
-            Intake Terminal
-          </h1>
-          <p className="text-gray-400 mt-2">Log new shipments and generate instant tracking labels.</p>
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className={`text-4xl font-black text-transparent bg-clip-text tracking-tight ${
+              isBackDateEntry
+                ? 'bg-gradient-to-r from-amber-400 to-orange-500'
+                : 'bg-gradient-to-r from-cyan-400 to-purple-500'
+            }`}>
+              {isBackDateEntry ? 'Back Date Entry' : 'Intake Terminal'}
+            </h1>
+            {isBackDateEntry && (
+              <span className="text-[11px] font-bold uppercase tracking-widest px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Past Date Mode
+              </span>
+            )}
+          </div>
+          <p className="text-gray-400 mt-2">
+            {isBackDateEntry
+              ? 'Log past-dated shipments using a selected manifest date and time.'
+              : 'Log new shipments and generate instant tracking labels.'}
+          </p>
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="hidden md:flex items-center gap-2 bg-gray-900 bg-opacity-50 px-4 py-2 rounded-full border border-gray-800">
@@ -638,7 +668,11 @@ const IntakeDashboard = () => {
         {/* Dynamic Intake Form */}
         <div className="lg:col-span-2 relative group">
           {/* Glowing background effect */}
-          <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-purple-600 rounded-2xl blur opacity-25 group-hover:opacity-40 transition duration-1000 group-hover:duration-200"></div>
+          <div className={`absolute -inset-1 rounded-2xl blur opacity-25 group-hover:opacity-40 transition duration-1000 group-hover:duration-200 ${
+            isBackDateEntry
+              ? 'bg-gradient-to-r from-amber-500 to-orange-600'
+              : 'bg-gradient-to-r from-cyan-500 to-purple-600'
+          }`}></div>
           
           <div className="relative bg-[#111827] border border-gray-700 p-4 sm:p-6 md:p-8 rounded-2xl shadow-2xl">
             {error && (
@@ -650,6 +684,45 @@ const IntakeDashboard = () => {
             
             <form onSubmit={handleSubmit} className="space-y-8">
               <fieldset disabled={!!viewModeTrackingId} className="space-y-8 border-0 p-0 m-0">
+
+              {isBackDateEntry && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 sm:p-5">
+                  <div className="flex items-center gap-2 mb-3">
+                    <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-amber-300">
+                      Select Back Date & Time
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-200/80 mb-1.5">
+                        Manifest / Entry Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        max={todayIST}
+                        value={entryDate}
+                        onChange={(e) => setEntryDate(e.target.value)}
+                        className="w-full bg-[#0B0E14] border-2 border-amber-500/40 focus:border-amber-400 rounded-xl px-4 py-3 text-white focus:outline-none transition"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-200/80 mb-1.5">
+                        Entry Time (IST)
+                      </label>
+                      <input
+                        type="time"
+                        value={entryTime}
+                        onChange={(e) => setEntryTime(e.target.value)}
+                        className="w-full bg-[#0B0E14] border-2 border-amber-500/40 focus:border-amber-400 rounded-xl px-4 py-3 text-white focus:outline-none transition"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
               
               <div className="mb-6 relative">
                 <label className="absolute -top-3 left-4 bg-[#111827] px-2 text-[10px] font-bold text-cyan-400">Company Name</label>
@@ -926,17 +999,32 @@ const IntakeDashboard = () => {
                     <>
                       <div className="relative">
                         <label className="absolute -top-3 left-4 bg-[#111827] px-2 text-xs font-bold text-blue-400">Driver Name</label>
-                        <select 
-                          value={drivers.find(d => d.name === formData.driverName)?._id || ''} 
-                          onChange={handleDriverSelection} required
-                          className={inputClasses('driverSelection')} onFocus={() => setFocusedField('driverSelection')} onBlur={() => setFocusedField(null)}>
-                          <option value="">-- Select Driver --</option>
-                          {drivers.map((d) => (
-                            <option key={d._id} value={d._id}>
-                              {d.name} ({d.phone})
-                            </option>
-                          ))}
-                        </select>
+                        {(() => {
+                          const matchedDriver = drivers.find(
+                            (d) =>
+                              (d.name && formData.driverName && d.name.trim().toLowerCase() === formData.driverName.trim().toLowerCase()) ||
+                              (d.phone && formData.driverPhone && d.phone === formData.driverPhone)
+                          );
+                          const fallbackVal = formData.driverName ? `__vehicle_driver__${formData.driverName}` : '';
+                          return (
+                            <select 
+                              value={matchedDriver ? matchedDriver._id : fallbackVal} 
+                              onChange={handleDriverSelection} required
+                              className={inputClasses('driverSelection')} onFocus={() => setFocusedField('driverSelection')} onBlur={() => setFocusedField(null)}>
+                              <option value="">-- Select Driver --</option>
+                              {formData.driverName && !matchedDriver && (
+                                <option value={fallbackVal}>
+                                  {formData.driverName}{formData.driverPhone ? ` (${formData.driverPhone})` : ''}
+                                </option>
+                              )}
+                              {drivers.map((d) => (
+                                <option key={d._id} value={d._id}>
+                                  {d.name} ({d.phone})
+                                </option>
+                              ))}
+                            </select>
+                          );
+                        })()}
                       </div>
                       <div className="relative">
                         <label className="absolute -top-3 left-4 bg-[#111827] px-2 text-xs font-bold text-blue-400">Driver Mobile</label>
@@ -1053,7 +1141,13 @@ const IntakeDashboard = () => {
                 ) : (
                   <>
                     <button type="submit" disabled={loading} 
-                      className={`group relative flex-1 flex justify-center py-4 px-4 border border-transparent text-lg font-black rounded-xl text-white transition-all duration-300 overflow-hidden focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-cyan-500 focus:ring-offset-gray-900 ${loading ? 'bg-gray-600 cursor-wait' : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 transform hover:-translate-y-1 hover:shadow-[0_10px_20px_rgba(34,211,238,0.4)]'}`}>
+                      className={`group relative flex-1 flex justify-center py-4 px-4 border border-transparent text-lg font-black rounded-xl text-white transition-all duration-300 overflow-hidden focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-900 ${
+                        loading
+                          ? 'bg-gray-600 cursor-wait'
+                          : isBackDateEntry
+                          ? 'focus:ring-amber-500 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 transform hover:-translate-y-1 hover:shadow-[0_10px_20px_rgba(245,158,11,0.35)]'
+                          : 'focus:ring-cyan-500 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 transform hover:-translate-y-1 hover:shadow-[0_10px_20px_rgba(34,211,238,0.4)]'
+                      }`}>
                       {loading ? (
                         <span className="flex items-center gap-3">
                           <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -1061,7 +1155,9 @@ const IntakeDashboard = () => {
                         </span>
                       ) : (
                         <span className="relative z-10 flex items-center gap-2">
-                          {editingTrackingId ? 'Update Manifest' : 'Launch Intake & Generate Manifest'}
+                          {editingTrackingId
+                            ? (isBackDateEntry ? 'Update Back Date Entry' : 'Update Manifest')
+                            : (isBackDateEntry ? 'Save Back Date Entry & Generate Manifest' : 'Launch Intake & Generate Manifest')}
                           {!editingTrackingId && <svg className="w-4 h-4 group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>}
                         </span>
                       )}
@@ -1091,18 +1187,24 @@ const IntakeDashboard = () => {
                   <span className="bg-gray-800 text-[10px] font-bold text-cyan-400 px-3 py-1 rounded-full mt-1 inline-block">{recentShipments.length} logged</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <select 
-                    value={manifestFilter} 
-                    onChange={(e) => setManifestFilter(e.target.value)}
-                    className="bg-[#0B0E14] border border-gray-700 text-xs text-white rounded-lg px-2 py-1.5 focus:outline-none focus:border-cyan-400"
-                  >
-                    <option value="day">Day</option>
-                    <option value="month">Month</option>
-                    <option value="year">Year</option>
-                  </select>
+                  {isBackDateEntry ? (
+                    <span className="bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-300 px-2.5 py-1 rounded-lg">
+                      {entryDate ? new Date(`${entryDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                    </span>
+                  ) : (
+                    <select 
+                      value={manifestFilter} 
+                      onChange={(e) => setManifestFilter(e.target.value)}
+                      className="bg-[#0B0E14] border border-gray-700 text-xs text-white rounded-lg px-2 py-1.5 focus:outline-none focus:border-cyan-400"
+                    >
+                      <option value="day">Day</option>
+                      <option value="month">Month</option>
+                      <option value="year">Year</option>
+                    </select>
+                  )}
                   {recentShipments.length > 0 && (
                     <button 
-                      onClick={handleExportCSV}
+                      onClick={handleExportExcel}
                       className="bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-bold px-3 py-1.5 rounded-lg transition"
                     >
                       Export
@@ -1166,7 +1268,7 @@ const IntakeDashboard = () => {
                       {isSelected && (
                         <div className="mt-4 pt-4 border-t border-gray-700 space-y-4" onClick={(e) => e.stopPropagation()}>
                           
-                          {manifestFilter === 'day' && (
+                          {(manifestFilter === 'day' || isBackDateEntry) && (
                             <div className="flex items-center gap-2 mb-3 bg-gray-900/40 p-2 rounded-lg border border-gray-800">
                               <button type="button" onClick={() => handleEditShipment(ship)} className="flex-1 bg-cyan-900/40 text-cyan-400 text-[10px] uppercase tracking-widest font-bold px-3 py-2 rounded border border-cyan-800 hover:bg-cyan-800 transition">
                                 Edit Manifest

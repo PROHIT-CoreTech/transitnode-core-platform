@@ -68,6 +68,7 @@ const AdminDashboard = () => {
 
   // Forms State
   const [userForm, setUserForm] = useState({ name: '', email: '', mobileNumber: '', password: '', role: 'OPERATION_EXECUTIVE' });
+  const [editingUserId, setEditingUserId] = useState(null);
   const [managementSubTab, setManagementSubTab] = useState('USERS'); // 'USERS', 'VENDOR_RATES', 'CLIENT_RATES'
   const [selectedCompanyId, setSelectedCompanyId] = useState('MAIN');
   const [selectedSupplierId, setSelectedSupplierId] = useState('NONE');
@@ -665,8 +666,72 @@ const AdminDashboard = () => {
     return 0;
   };
 
+  const resetUserForm = () => {
+    setEditingUserId(null);
+    setUserForm({ name: '', email: '', mobileNumber: '', password: '', role: 'OPERATION_EXECUTIVE' });
+  };
+
+  const handleEditUserClick = (usr) => {
+    setEditingUserId(usr._id);
+    setUserForm({
+      name: usr.name || '',
+      email: usr.email || '',
+      mobileNumber: usr.mobileNumber || '',
+      password: '',
+      role: usr.role || 'OPERATION_EXECUTIVE'
+    });
+  };
+
+  const handleDeleteUser = async (usr) => {
+    if (String(usr._id) === String(user?.id || user?._id)) {
+      alert('You cannot delete your own logged-in account.');
+      return;
+    }
+    if (!window.confirm(`Are you sure you want to delete user "${usr.name || usr.email || usr.mobileNumber}"?`)) {
+      return;
+    }
+    try {
+      await axios.delete(`${process.env.REACT_APP_API_URL || 'http://localhost:3000'}/api/users/${usr._id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (editingUserId === usr._id) {
+        resetUserForm();
+      }
+      alert('User deleted successfully');
+      fetchUsersList();
+    } catch (error) {
+      alert(error.response?.data?.message || 'Failed to delete user');
+    }
+  };
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if (editingUserId) {
+      if (!userForm.name || (!userForm.email && !userForm.mobileNumber)) {
+        alert("Name and either Email or Mobile Number are required.");
+        return;
+      }
+      try {
+        const payload = {
+          name: userForm.name,
+          email: userForm.email,
+          mobileNumber: userForm.mobileNumber,
+          role: userForm.role
+        };
+        if (userForm.password && userForm.password.trim()) {
+          payload.password = userForm.password;
+        }
+        await axios.put(`${process.env.REACT_APP_API_URL || 'http://localhost:3000'}/api/users/${editingUserId}`, payload, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        alert('User updated successfully');
+        resetUserForm();
+        fetchUsersList();
+      } catch (error) {
+        alert(error.response?.data?.message || 'Failed to update user');
+      }
+      return;
+    }
     if (!userForm.name || (!userForm.email && !userForm.mobileNumber) || !userForm.password) {
       alert("Name, Password, and either Email or Mobile Number are required.");
       return;
@@ -676,7 +741,7 @@ const AdminDashboard = () => {
         headers: { Authorization: `Bearer ${token}` }
       });
       alert('User created successfully');
-      setUserForm({ name: '', email: '', mobileNumber: '', password: '', role: 'OPERATION_EXECUTIVE' });
+      resetUserForm();
       fetchUsersList();
     } catch (error) {
       alert(error.response?.data?.message || 'Failed to create user');
@@ -1537,8 +1602,12 @@ const AdminDashboard = () => {
                       <div className="flex items-center gap-2 mb-4 border-b border-slate-100 pb-3">
                         <span className="p-2 bg-indigo-50 text-indigo-600 rounded-lg text-base font-bold">👤</span>
                         <div>
-                          <h3 className="text-base font-bold text-slate-900">Provision New User</h3>
-                          <p className="text-xs text-slate-500">Create access account for staff</p>
+                          <h3 className="text-base font-bold text-slate-900">
+                            {editingUserId ? 'Edit Platform User' : 'Provision New User'}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {editingUserId ? 'Update staff account details' : 'Create access account for staff'}
+                          </p>
                         </div>
                       </div>
                       <form onSubmit={handleCreateUser} className="space-y-4" autoComplete="off">
@@ -1555,8 +1624,18 @@ const AdminDashboard = () => {
                           <input type="text" value={userForm.mobileNumber} onChange={e => setUserForm({...userForm, mobileNumber: e.target.value})} className="w-full border-slate-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm p-2 border" />
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
-                          <input type="password" required autoComplete="new-password" value={userForm.password} onChange={e => setUserForm({...userForm, password: e.target.value})} className="w-full border-slate-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm p-2 border" />
+                          <label className="block text-sm font-medium text-slate-700 mb-1">
+                            {editingUserId ? 'New Password (Optional)' : 'Password'}
+                          </label>
+                          <input
+                            type="password"
+                            required={!editingUserId}
+                            autoComplete="new-password"
+                            placeholder={editingUserId ? 'Leave blank to keep current password' : ''}
+                            value={userForm.password}
+                            onChange={e => setUserForm({...userForm, password: e.target.value})}
+                            className="w-full border-slate-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm p-2 border"
+                          />
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-slate-700 mb-1">Role</label>
@@ -1566,7 +1645,20 @@ const AdminDashboard = () => {
                             <option value="ADMIN">Admin</option>
                           </select>
                         </div>
-                        <button type="submit" className="w-full bg-indigo-600 text-white py-2.5 px-4 rounded-lg hover:bg-indigo-700 transition font-bold text-sm shadow-sm">Create User</button>
+                        <div className="flex gap-2">
+                          <button type="submit" className="flex-1 bg-indigo-600 text-white py-2.5 px-4 rounded-lg hover:bg-indigo-700 transition font-bold text-sm shadow-sm">
+                            {editingUserId ? 'Update User' : 'Create User'}
+                          </button>
+                          {editingUserId && (
+                            <button
+                              type="button"
+                              onClick={resetUserForm}
+                              className="px-4 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition font-bold text-sm"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
                       </form>
                     </div>
 
@@ -1589,24 +1681,60 @@ const AdminDashboard = () => {
                               <th className="px-3 sm:px-4 md:px-6 py-3 bg-slate-50 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Role</th>
                               <th className="px-3 sm:px-4 md:px-6 py-3 bg-slate-50 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Email</th>
                               <th className="px-3 sm:px-4 md:px-6 py-3 bg-slate-50 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Mobile</th>
+                              <th className="px-3 sm:px-4 md:px-6 py-3 bg-slate-50 text-right text-xs font-medium text-slate-500 uppercase tracking-wider">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="bg-white divide-y divide-slate-200">
-                            {usersList.map((usr) => (
-                              <tr key={usr._id} className="hover:bg-slate-50/80 transition-colors">
-                                <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm font-bold text-slate-900">{usr.name}</td>
-                                <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-500">
-                                  <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-bold rounded-full ${usr.role === 'ADMIN' ? 'bg-purple-100 text-purple-800 border border-purple-200' : usr.role === 'ACCOUNTANT' ? 'bg-blue-100 text-blue-800 border border-blue-200' : 'bg-green-100 text-green-800 border border-green-200'}`}>
-                                    {usr.role}
-                                  </span>
-                                </td>
-                                <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-600 font-medium">{usr.email || '-'}</td>
-                                <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-600">{usr.mobileNumber || '-'}</td>
-                              </tr>
-                            ))}
+                            {usersList.map((usr) => {
+                              const isSelf = String(usr._id) === String(user?.id || user?._id);
+                              const isEditing = editingUserId === usr._id;
+                              return (
+                                <tr key={usr._id} className={`transition-colors ${isEditing ? 'bg-indigo-50/70' : 'hover:bg-slate-50/80'}`}>
+                                  <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm font-bold text-slate-900">
+                                    {usr.name}
+                                    {isSelf && (
+                                      <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200">
+                                        You
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-500">
+                                    <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-bold rounded-full ${usr.role === 'ADMIN' ? 'bg-purple-100 text-purple-800 border border-purple-200' : usr.role === 'ACCOUNTANT' ? 'bg-blue-100 text-blue-800 border border-blue-200' : 'bg-green-100 text-green-800 border border-green-200'}`}>
+                                      {usr.role}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-600 font-medium">{usr.email || '-'}</td>
+                                  <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-sm text-slate-600">{usr.mobileNumber || '-'}</td>
+                                  <td className="px-3 sm:px-4 md:px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                    <div className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEditUserClick(usr)}
+                                        className="px-2.5 py-1 rounded-md text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition"
+                                      >
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteUser(usr)}
+                                        disabled={isSelf}
+                                        title={isSelf ? 'You cannot delete your own account' : 'Delete user'}
+                                        className={`px-2.5 py-1 rounded-md text-xs font-bold border transition ${
+                                          isSelf
+                                            ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed'
+                                            : 'text-rose-700 bg-rose-50 hover:bg-rose-100 border-rose-200'
+                                        }`}
+                                      >
+                                        Delete
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                             {usersList.length === 0 && (
                               <tr>
-                                <td colSpan="4" className="px-3 sm:px-4 md:px-6 py-8 text-center text-sm text-slate-400 font-medium">No platform users found</td>
+                                <td colSpan="5" className="px-3 sm:px-4 md:px-6 py-8 text-center text-sm text-slate-400 font-medium">No platform users found</td>
                               </tr>
                             )}
                           </tbody>
