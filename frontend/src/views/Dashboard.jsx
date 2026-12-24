@@ -4,6 +4,7 @@ import { AuthContext } from '../context/AuthContext';
 import { TenantBrandingContext } from '../context/TenantBrandingContext';
 import IntakeDashboard from './Receptionist/IntakeDashboard';
 import ActiveManifests from './Receptionist/ActiveManifests';
+import PodTracker from './Receptionist/PodTracker';
 import BillingDashboard from './Accountant/BillingDashboard';
 import AccountantPayroll from './Accountant/AccountantPayroll';
 import BookkeepingDashboard from './Accountant/BookkeepingDashboard';
@@ -122,11 +123,26 @@ const Dashboard = () => {
               >
                 MIS Report
               </button>
+              <button 
+                onClick={() => setReceptionistTab('POD_TRACKER')}
+                style={{
+                  background: receptionistTab === 'POD_TRACKER' ? 'rgba(139, 92, 246, 0.2)' : 'transparent',
+                  border: receptionistTab === 'POD_TRACKER' ? '1px solid #8b5cf6' : '1px solid transparent',
+                  color: receptionistTab === 'POD_TRACKER' ? '#c4b5fd' : 'var(--text-secondary)',
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: receptionistTab === 'POD_TRACKER' ? 'bold' : 'normal'
+                }}
+              >
+                POD Tracker
+              </button>
             </div>
             {receptionistTab === 'INTAKE' && <IntakeDashboard key="intake" />}
             {receptionistTab === 'BACK_DATE_ENTRY' && <IntakeDashboard key="back-date" isBackDateEntry={true} />}
             {receptionistTab === 'RUN_SHEET' && <DailyRunSheet workspaces={workspaces} suppliers={suppliers} isOperator={true} />}
             {receptionistTab === 'ACTIVE_MANIFEST' && <ActiveManifests workspaces={workspaces} />}
+            {receptionistTab === 'POD_TRACKER' && <PodTracker />}
           </div>
         );
       case 'ACCOUNTANT':

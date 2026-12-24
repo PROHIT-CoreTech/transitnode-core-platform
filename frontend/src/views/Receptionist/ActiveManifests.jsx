@@ -37,12 +37,6 @@ const STATUS_STYLES = {
   }
 };
 
-const POD_STYLES = {
-  VERIFIED: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  COLLECTED: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-  PENDING: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-};
-
 const ActiveManifests = ({ workspaces = [] }) => {
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -124,13 +118,13 @@ const ActiveManifests = ({ workspaces = [] }) => {
   const summary = useMemo(() => {
     let totalFreight = 0;
     let activeCount = 0;
-    let podVerifiedCount = 0;
+    let podYesCount = 0;
     let openExceptionsCount = 0;
 
     filteredShipments.forEach((ship) => {
       totalFreight += Number(ship.accounting?.baseRateApplied || 0);
       if (ship.status !== 'DELIVERED') activeCount += 1;
-      if (ship.podStatus === 'VERIFIED') podVerifiedCount += 1;
+      if (ship.podStatus === 'COLLECTED' || ship.podStatus === 'VERIFIED') podYesCount += 1;
       const openExp = ship.exceptions?.filter((e) => e.status === 'OPEN').length || 0;
       openExceptionsCount += openExp;
     });
@@ -139,7 +133,7 @@ const ActiveManifests = ({ workspaces = [] }) => {
       totalCount: filteredShipments.length,
       totalFreight,
       activeCount,
-      podVerifiedCount,
+      podYesCount,
       openExceptionsCount
     };
   }, [filteredShipments]);
@@ -363,8 +357,8 @@ const ActiveManifests = ({ workspaces = [] }) => {
 
           <div className="rounded-xl bg-[#090d16]/80 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
             <div>
-              <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">POD Verified</p>
-              <p className="text-xl font-bold text-indigo-300 mt-0.5">{summary.podVerifiedCount}</p>
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">POD Yes</p>
+              <p className="text-xl font-bold text-emerald-300 mt-0.5">{summary.podYesCount}</p>
             </div>
             <div className="w-9 h-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -410,7 +404,7 @@ const ActiveManifests = ({ workspaces = [] }) => {
                   <thead>
                     <tr className="bg-slate-900/90 border-b border-slate-800 text-[10px] font-bold uppercase tracking-widest text-slate-400">
                       <th className="py-3.5 px-4 whitespace-nowrap">Date & Time</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Tracking #</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">LR Number</th>
                       <th className="py-3.5 px-3 whitespace-nowrap">Status</th>
                       <th className="py-3.5 px-3 whitespace-nowrap">Consignor (Sender)</th>
                       <th className="py-3.5 px-3 whitespace-nowrap">Consignee (Receiver)</th>
@@ -440,7 +434,6 @@ const ActiveManifests = ({ workspaces = [] }) => {
                         label: ship.status || 'Unknown'
                       };
                       const podKey = ship.podStatus || 'PENDING';
-                      const podClass = POD_STYLES[podKey] || POD_STYLES.PENDING;
 
                       return (
                         <tr
@@ -588,9 +581,25 @@ const ActiveManifests = ({ workspaces = [] }) => {
 
                           {/* POD */}
                           <td className="py-3.5 px-3 align-middle whitespace-nowrap">
-                            <span className={`inline-block px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] tracking-wider border ${podClass}`}>
-                              {podKey}
-                            </span>
+                            {(() => {
+                              const isYes = podKey === 'COLLECTED' || podKey === 'VERIFIED';
+                              const tooltip = [
+                                ship.podCollectedBy ? `By: ${ship.podCollectedBy}` : '',
+                                ship.podRemarks ? `Remarks: ${ship.podRemarks}` : ''
+                              ].filter(Boolean).join(' | ');
+                              return (
+                                <span
+                                  title={tooltip || undefined}
+                                  className={`inline-block px-3 py-0.5 rounded-full font-bold text-[10px] tracking-wider border ${
+                                    isYes
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  {isYes ? 'Yes' : 'No'}
+                                </span>
+                              );
+                            })()}
                           </td>
 
                           {/* LR Copy */}

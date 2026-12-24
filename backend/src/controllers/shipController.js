@@ -1,5 +1,6 @@
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
 const DailyRunSheet = require('../models/NoSQL/DailyRunSheet');
+const User = require('../models/NoSQL/User');
 const exceljs = require('exceljs');
 const https = require('https');
 
@@ -166,7 +167,7 @@ exports.createShipment = async (req, res) => {
       destinationLng: lng,
       status: 'READY_FOR_DISPATCH',
       lrCopyUrl: req.body.isMonthlyInvoice ? 'MONTHLY_INVOICE' : 'ONLINE',
-      podStatus: 'COLLECTED',
+      podStatus: 'PENDING',
       metadata: {
         receptionistId: req.user?.userId || req.user?.id,
         createdAt: effectiveCreatedAt,
@@ -502,7 +503,7 @@ exports.exportShipments = async (req, res) => {
     sheet.columns = [
       { header: 'Date', key: 'date', width: 15 },
       { header: 'Time', key: 'time', width: 15 },
-      { header: 'Tracking Number', key: 'trackingNumber', width: 20 },
+      { header: 'LR Number', key: 'trackingNumber', width: 20 },
       { header: 'Status', key: 'status', width: 16 },
       { header: 'Sender Company', key: 'senderCompany', width: 26 },
       { header: 'Sender Name', key: 'senderName', width: 22 },
@@ -525,7 +526,10 @@ exports.exportShipments = async (req, res) => {
       { header: 'Vendor Total Amt (INR)', key: 'vendorTotal', width: 20 },
       { header: 'Commodity Description', key: 'commodityType', width: 24 },
       { header: 'Base Rate (INR)', key: 'baseRate', width: 16 },
-      { header: 'POD Status', key: 'podStatus', width: 14 }
+      { header: 'POD', key: 'podCollected', width: 10 },
+      { header: 'POD Collected At', key: 'podCollectedAt', width: 20 },
+      { header: 'POD Collected By', key: 'podCollectedBy', width: 22 },
+      { header: 'POD Remarks', key: 'podRemarks', width: 26 }
     ];
 
     const headerRow = sheet.getRow(1);
@@ -548,6 +552,12 @@ exports.exportShipments = async (req, res) => {
         : '';
 
       const matchedRs = findRunSheet(ship);
+
+      const podStatusVal = ship.podStatus || 'PENDING';
+      const isPodCollected = podStatusVal === 'COLLECTED' || podStatusVal === 'VERIFIED';
+      const podCollectedAtStr = ship.podCollectedAt
+        ? `${new Date(ship.podCollectedAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' })} ${new Date(ship.podCollectedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase()}`
+        : 'N/A';
 
       const row = sheet.addRow({
         date: dateStr,
@@ -575,7 +585,10 @@ exports.exportShipments = async (req, res) => {
         vendorTotal: matchedRs ? Number(matchedRs.totalAmt || 0) : 'N/A',
         commodityType: ship.logistics?.transport?.commodityType || '',
         baseRate: Number(ship.accounting?.baseRateApplied || 0),
-        podStatus: ship.podStatus || 'PENDING'
+        podCollected: isPodCollected ? 'Yes' : 'No',
+        podCollectedAt: podCollectedAtStr,
+        podCollectedBy: ship.podCollectedBy || 'N/A',
+        podRemarks: ship.podRemarks || 'N/A'
       });
 
       row.getCell('date').numFmt = '@';
@@ -583,6 +596,7 @@ exports.exportShipments = async (req, res) => {
       row.getCell('senderPhone').numFmt = '@';
       row.getCell('receiverPhone').numFmt = '@';
       row.getCell('driverPhone').numFmt = '@';
+      row.getCell('podCollectedAt').numFmt = '@';
       row.getCell('baseRate').numFmt = '#,##0.00';
       row.getCell('baseRate').alignment = { horizontal: 'right' };
       ['vendorFreight', 'vendorDcm', 'vendorToll', 'vendorTotal'].forEach((key) => {
@@ -702,7 +716,6 @@ exports.uploadLrCopy = async (req, res) => {
     }
 
     shipment.lrCopyUrl = `/uploads/${req.file.filename}`;
-    shipment.podStatus = 'COLLECTED';
     
     // Automatically transition to DELIVERED if it was in transit or arrived
     if (['IN_TRANSIT', 'ARRIVED'].includes(shipment.status)) {
@@ -805,7 +818,6 @@ exports.generateLrCopyOnline = async (req, res) => {
     }
 
     shipment.lrCopyUrl = 'ONLINE';
-    shipment.podStatus = 'COLLECTED';
     
     // Automatically transition to DELIVERED if it was in transit or arrived
     if (['IN_TRANSIT', 'ARRIVED'].includes(shipment.status)) {
@@ -834,6 +846,135 @@ exports.generateLrCopyOnline = async (req, res) => {
   } catch (error) {
     console.error('Error generating online LR copy:', error);
     res.status(500).json({ message: 'Server error generating online LR copy' });
+  }
+};
+
+const resolveActorName = async (reqUser) => {
+  const userId = reqUser?.userId || reqUser?.id;
+  if (!userId) return 'Operator';
+  try {
+    const actor = await User.findById(userId).select('name email username').lean();
+    return actor?.name || actor?.email || actor?.username || String(userId);
+  } catch {
+    return String(userId);
+  }
+};
+
+// PATCH /api/shipments/:trackingId/pod
+exports.updatePodStatus = async (req, res) => {
+  try {
+    const { trackingId } = req.params;
+    const { collected, remarks } = req.body;
+
+    if (typeof collected !== 'boolean') {
+      return res.status(400).json({ message: 'Field "collected" must be a boolean (true for Yes, false for No).' });
+    }
+
+    const query = { trackingNumber: trackingId, tenantId: req.user.tenantId };
+    if (req.workspaceId) {
+      query.companyId = req.workspaceId;
+    }
+
+    const shipment = await ShipmentLedger.findOne(query);
+    if (!shipment) {
+      return res.status(404).json({ message: 'Shipment / LR not found' });
+    }
+
+    if (collected) {
+      const actorName = await resolveActorName(req.user);
+      if (shipment.podStatus !== 'VERIFIED') {
+        shipment.podStatus = 'COLLECTED';
+      }
+      if (!shipment.podCollectedAt) {
+        shipment.podCollectedAt = new Date();
+      }
+      shipment.podCollectedBy = actorName;
+    } else {
+      shipment.podStatus = 'PENDING';
+      shipment.podCollectedAt = null;
+      shipment.podCollectedBy = '';
+    }
+
+    if (remarks !== undefined) {
+      if (typeof remarks !== 'string') {
+        return res.status(400).json({ message: 'Field "remarks" must be a string.' });
+      }
+      shipment.podRemarks = remarks.trim().slice(0, 500);
+    }
+
+    await shipment.save();
+    res.status(200).json({
+      message: `POD marked as ${collected ? 'Yes (Collected)' : 'No (Pending)'}`,
+      shipment
+    });
+  } catch (error) {
+    console.error('Error updating POD status:', error);
+    res.status(500).json({ message: 'Server error updating POD status' });
+  }
+};
+
+// PATCH /api/shipments/pod/bulk
+exports.bulkUpdatePodStatus = async (req, res) => {
+  try {
+    const { trackingNumbers, collected, remarks } = req.body;
+
+    if (!Array.isArray(trackingNumbers) || trackingNumbers.length === 0) {
+      return res.status(400).json({ message: 'Provide a non-empty array of trackingNumbers.' });
+    }
+    if (typeof collected !== 'boolean') {
+      return res.status(400).json({ message: 'Field "collected" must be a boolean (true for Yes, false for No).' });
+    }
+
+    const cleanNumbers = Array.from(
+      new Set(
+        trackingNumbers
+          .map((t) => String(t || '').trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 500);
+
+    if (cleanNumbers.length === 0) {
+      return res.status(400).json({ message: 'No valid LR / tracking numbers provided.' });
+    }
+
+    const filter = {
+      trackingNumber: { $in: cleanNumbers },
+      tenantId: req.user.tenantId
+    };
+    if (req.workspaceId) {
+      filter.companyId = req.workspaceId;
+    }
+
+    const updateFields = { 'metadata.updatedAt': new Date() };
+    if (collected) {
+      const actorName = await resolveActorName(req.user);
+      filter.podStatus = { $nin: ['VERIFIED', 'COLLECTED'] };
+      updateFields.podStatus = 'COLLECTED';
+      updateFields.podCollectedAt = new Date();
+      updateFields.podCollectedBy = actorName;
+    } else {
+      updateFields.podStatus = 'PENDING';
+      updateFields.podCollectedAt = null;
+      updateFields.podCollectedBy = '';
+    }
+
+    if (remarks !== undefined) {
+      if (typeof remarks !== 'string') {
+        return res.status(400).json({ message: 'Field "remarks" must be a string.' });
+      }
+      updateFields.podRemarks = remarks.trim().slice(0, 500);
+    }
+
+    const result = await ShipmentLedger.updateMany(filter, { $set: updateFields });
+    res.status(200).json({
+      message: `Updated ${result.modifiedCount} LR(s) to POD ${collected ? 'Yes' : 'No'}`,
+      matchedCount: result.matchedCount,
+      modifiedCount: result.modifiedCount,
+      collected
+    });
+  } catch (error) {
+    console.error('Error bulk updating POD status:', error);
+    res.status(500).json({ message: 'Server error updating POD statuses' });
   }
 };
 
