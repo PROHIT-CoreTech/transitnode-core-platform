@@ -1255,14 +1255,6 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
                           <span className="w-10 font-bold text-gray-500">TO</span>
                           <span className="truncate text-white">{ship.logistics?.receiver?.name}</span>
                         </div>
-                        <div className="flex items-center text-xs text-gray-400">
-                          <span className="w-10 font-bold text-gray-500">POD</span>
-                          <span className={`px-1.5 py-0.5 rounded font-bold uppercase text-[9px] ${
-                            ship.podStatus === 'VERIFIED' ? 'bg-green-500/20 text-green-400' :
-                            ship.podStatus === 'COLLECTED' ? 'bg-blue-500/20 text-blue-400' :
-                            'bg-yellow-500/20 text-yellow-400'
-                          }`}>{ship.podStatus || 'PENDING'}</span>
-                        </div>
                       </div>
 
                       {isSelected && (

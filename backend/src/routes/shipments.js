@@ -56,6 +56,12 @@ router.post('/:trackingId/log-exception', verifyToken, checkRole(['OPERATION_EXE
 // PATCH /api/shipments/:trackingId/resolve-exception/:exceptionId (Requires Operation/Admin)
 router.patch('/:trackingId/resolve-exception/:exceptionId', verifyToken, checkRole(['OPERATION_EXECUTIVE', 'ADMIN', 'OPERATION']), shipController.resolveException);
 
+// PATCH /api/shipments/pod/bulk (Mark POD Yes/No for multiple LRs under a vehicle)
+router.patch('/pod/bulk', verifyToken, checkRole(['OPERATION_EXECUTIVE', 'ADMIN', 'OPERATION']), shipController.bulkUpdatePodStatus);
+
+// PATCH /api/shipments/:trackingId/pod (Mark POD Yes/No for a single LR)
+router.patch('/:trackingId/pod', verifyToken, checkRole(['OPERATION_EXECUTIVE', 'ADMIN', 'OPERATION']), shipController.updatePodStatus);
+
 // GET /api/shipments/:trackingId (Public tracker)
 router.get('/:trackingId', shipController.getShipment);
 

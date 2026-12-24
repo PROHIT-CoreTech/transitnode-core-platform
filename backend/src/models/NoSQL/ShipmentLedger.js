@@ -115,6 +115,9 @@ const shipmentLedgerSchema = new mongoose.Schema(
       enum: ['PENDING', 'COLLECTED', 'VERIFIED'], 
       default: 'PENDING' 
     },
+    podCollectedAt: { type: Date, default: null },
+    podCollectedBy: { type: String, default: '' },
+    podRemarks: { type: String, default: '' },
     // Coordinate tracking & Geofence
     destinationLat: { type: Number, required: true },
     destinationLng: { type: Number, required: true },
