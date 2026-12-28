@@ -875,7 +875,7 @@ exports.getDailyRunSheets = async (req, res) => {
   try {
     const DailyRunSheet = require('../models/NoSQL/DailyRunSheet');
     const tenantId = req.user.tenantId;
-    const runSheets = await DailyRunSheet.find({ tenantId }).sort({ date: -1, createdAt: -1 });
+    const runSheets = await DailyRunSheet.find({ tenantId }).sort({ createdAt: -1 });
     res.status(200).json({ runSheets });
   } catch (error) {
     console.error('Error fetching Daily Run Sheets:', error);

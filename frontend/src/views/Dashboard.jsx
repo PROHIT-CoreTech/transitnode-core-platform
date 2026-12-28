@@ -25,9 +25,12 @@ const Dashboard = () => {
   const [suppliers, setSuppliers] = useState([]);
 
   useEffect(() => {
+    const authToken = localStorage.getItem('token');
+    const authHeaders = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+
     const fetchStats = async () => {
       try {
-        const res = await axios.get('/api/shipments/stats');
+        const res = await axios.get('/api/shipments/stats', { headers: authHeaders });
         setStats(res.data);
       } catch (err) {
         console.error("Failed to fetch system stats:", err);
@@ -37,17 +40,24 @@ const Dashboard = () => {
     
     // Fetch dropdown data for Daily Run Sheet if Operator
     if (user?.role === 'OPERATION' || user?.role === 'OPERATION_EXECUTIVE') {
-      const fetchDropdowns = async () => {
+      const fetchWorkspaces = async () => {
         try {
-          const res1 = await axios.get('/api/companies/my-workspaces');
+          const res1 = await axios.get('/api/companies/my-workspaces', { headers: authHeaders });
           setWorkspaces(res1.data.workspaces || []);
-          const res2 = await axios.get('/api/admin/suppliers');
-          setSuppliers(res2.data || []);
         } catch (err) {
-          console.error("Failed to fetch dropdowns:", err);
+          console.error("Failed to fetch workspaces:", err);
         }
       };
-      fetchDropdowns();
+      const fetchSuppliers = async () => {
+        try {
+          const res2 = await axios.get('/api/admin/suppliers', { headers: authHeaders });
+          setSuppliers(Array.isArray(res2.data) ? res2.data : (res2.data?.suppliers || []));
+        } catch (err) {
+          console.error("Failed to fetch suppliers:", err);
+        }
+      };
+      fetchWorkspaces();
+      fetchSuppliers();
     }
 
     // Poll for updates every 10 seconds
