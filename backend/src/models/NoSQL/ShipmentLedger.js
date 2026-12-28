@@ -24,6 +24,11 @@ const shipmentLedgerSchema = new mongoose.Schema(
       createdAt: { type: Date, default: Date.now },
       updatedAt: { type: Date, default: Date.now },
       closedAt: { type: Date },
+      // Dev/Audit only — hidden from API responses via select: false
+      isBackDateEntry: { type: Boolean, default: false, index: true, select: false },
+      actualEnteredAt: { type: Date, default: null, select: false },
+      originalCreatedAt: { type: Date, default: null, select: false },
+      backDatedBy: { type: String, default: '', select: false },
     },
     logistics: {
       sender: {
