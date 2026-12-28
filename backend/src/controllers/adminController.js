@@ -853,10 +853,15 @@ exports.createDailyRunSheet = async (req, res) => {
     const DailyRunSheet = require('../models/NoSQL/DailyRunSheet');
     const tenantId = req.user.tenantId;
 
-    const newRunSheet = new DailyRunSheet({
-      ...req.body,
-      tenantId
-    });
+    const payload = { ...req.body, tenantId };
+    if (payload.vehicleNumber !== undefined) {
+      payload.vehicleNumber = String(payload.vehicleNumber || '').trim().toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
+    }
+    if (payload.parentVehicleNumber !== undefined) {
+      payload.parentVehicleNumber = String(payload.parentVehicleNumber || '').trim().toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
+    }
+
+    const newRunSheet = new DailyRunSheet(payload);
 
     await newRunSheet.save();
     res.status(201).json({ message: 'Daily Run Sheet created successfully', runSheet: newRunSheet });
@@ -884,10 +889,18 @@ exports.updateDailyRunSheet = async (req, res) => {
     const { id } = req.params;
     const tenantId = req.user.tenantId;
 
+    const payload = { ...req.body };
+    if (payload.vehicleNumber !== undefined) {
+      payload.vehicleNumber = String(payload.vehicleNumber || '').trim().toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
+    }
+    if (payload.parentVehicleNumber !== undefined) {
+      payload.parentVehicleNumber = String(payload.parentVehicleNumber || '').trim().toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
+    }
+
     const runSheet = await DailyRunSheet.findOneAndUpdate(
       { _id: id, tenantId },
-      req.body,
-      { new: true }
+      payload,
+      { new: true, runValidators: true }
     );
 
     if (!runSheet) {

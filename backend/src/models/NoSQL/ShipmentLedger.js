@@ -64,8 +64,8 @@ const shipmentLedgerSchema = new mongoose.Schema(
         riskCoverage: { type: String, enum: ['OWNERS', 'CARRIERS'], default: 'OWNERS' }
       },
       transport: {
-        vehicleNumber: { type: String },
-        parentVehicleNumber: { type: String },
+        vehicleNumber: { type: String, uppercase: true, trim: true },
+        parentVehicleNumber: { type: String, uppercase: true, trim: true },
         vehicleType: { type: String },
         driverName: { type: String },
         driverPhone: { type: String },

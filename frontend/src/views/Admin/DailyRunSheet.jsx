@@ -81,7 +81,11 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    const nextValue =
+      name === 'vehicleNumber' || name === 'parentVehicleNumber'
+        ? value.toUpperCase().replace(/[^A-Z0-9\s-]/g, '')
+        : value;
+    setFormData(prev => ({ ...prev, [name]: nextValue }));
   };
 
   // Find the selected supplier object to drive dynamic UI
@@ -104,15 +108,20 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
     try {
       const token = localStorage.getItem('token');
       const headers = { Authorization: `Bearer ${token}` };
+      const payload = {
+        ...formData,
+        vehicleNumber: String(formData.vehicleNumber || '').trim().toUpperCase(),
+        parentVehicleNumber: String(formData.parentVehicleNumber || '').trim().toUpperCase()
+      };
       if (editingId) {
         const url = `${process.env.REACT_APP_API_URL || 'http://localhost:3000'}/api/admin/runsheets/${editingId}`;
-        const res = await axios.put(url, formData, { headers });
+        const res = await axios.put(url, payload, { headers });
         setLogs(prev => prev.map(log => log._id === editingId ? res.data.runSheet : log));
         alert('Run sheet entry updated successfully!');
         setEditingId(null);
       } else {
         const url = `${process.env.REACT_APP_API_URL || 'http://localhost:3000'}/api/admin/runsheets`;
-        const res = await axios.post(url, formData, { headers });
+        const res = await axios.post(url, payload, { headers });
         setLogs(prev => [res.data.runSheet, ...prev]);
         alert('Run sheet entry saved successfully!');
       }
@@ -152,9 +161,9 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
       sourceHubName: log.sourceHubName || '',
       vendor: log.vendor || '',
       supplier: log.supplier || '',
-      vehicleNumber: log.vehicleNumber || '',
+      vehicleNumber: (log.vehicleNumber || '').toUpperCase(),
       vehicleType: log.vehicleType || '',
-      parentVehicleNumber: log.parentVehicleNumber || '',
+      parentVehicleNumber: (log.parentVehicleNumber || '').toUpperCase(),
       transport: log.transport || '',
       vehicleOwnershipType: log.vehicleOwnershipType || 'Adhoc',
       driverType: log.driverType || 'Contract',
@@ -232,9 +241,9 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
         `"${log.vendor || ''}"`,
         `"${log.supplier || ''}"`,
         `"${log.movementType || ''}"`,
-        `"${log.vehicleNumber || ''}"`,
+        `"${(log.vehicleNumber || '').toUpperCase()}"`,
         `"${log.vehicleType || ''}"`,
-        `"${log.parentVehicleNumber || ''}"`,
+        `"${(log.parentVehicleNumber || '').toUpperCase()}"`,
         `"${log.transport || ''}"`,
         `"${log.vehicleOwnershipType || ''}"`,
         `"${log.driverType || ''}"`,
@@ -490,7 +499,7 @@ const DailyRunSheet = ({ workspaces = [], suppliers = [], isOperator = false }) 
                 {filteredLogs.map((log, i) => (
                   <tr key={log._id || i} className="hover:bg-slate-50">
                     <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-700 font-medium">{log.date}</td>
-                    <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-900 font-bold">{log.vehicleNumber}</td>
+                    <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-900 font-bold uppercase font-mono">{(log.vehicleNumber || '').toUpperCase()}</td>
                     <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-700">{log.vendor}</td>
                     <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-700">{log.transport}</td>
                     <td className="px-3 py-3 whitespace-nowrap text-sm text-slate-700">{log.sourceHubName}</td>
