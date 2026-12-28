@@ -1,5 +1,8 @@
 const ShipmentLedger = require('../models/NoSQL/ShipmentLedger');
 const DailyRunSheet = require('../models/NoSQL/DailyRunSheet');
+const Supplier = require('../models/NoSQL/Supplier');
+const RateCard = require('../models/NoSQL/RateCard');
+const Company = require('../models/NoSQL/Company');
 const User = require('../models/NoSQL/User');
 const exceljs = require('exceljs');
 const https = require('https');
@@ -116,6 +119,72 @@ const stripInternalAuditFields = (doc) => {
   return obj;
 };
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const validateIdentifierExists = async ({ tenantId, senderCompany, receiverName, receiverClientCode }) => {
+  const trimmedCode = String(receiverClientCode || '').trim();
+  const trimmedSupplier = String(receiverName || '').trim();
+
+  if (!trimmedSupplier) return null;
+
+  const supplier = await Supplier.findOne({
+    tenantId,
+    supplierName: trimmedSupplier
+  }).select('identifierType supplierName');
+
+  if (supplier?.identifierType === 'Store Code') {
+    if (!trimmedCode) {
+      return { error: `Store Code is required when ${supplier.supplierName} is selected as the supplier.` };
+    }
+
+    let targetCompanyId = null;
+    if (senderCompany && senderCompany.trim()) {
+      const comp = await Company.findOne({
+        tenantId,
+        companyName: senderCompany.trim()
+      }).select('_id');
+      if (comp) targetCompanyId = comp._id;
+    }
+
+    const isEmpty = (rc) => !rc || (!rc.rows?.TEMPLATE_A?.length && !rc.rows?.TEMPLATE_B?.length && !rc.rows?.TEMPLATE_C?.length);
+    let rateCard = await RateCard.findOne({ type: 'GLOBAL', tenantId, companyId: targetCompanyId, supplierId: supplier._id });
+    if (isEmpty(rateCard) && targetCompanyId) {
+      rateCard = await RateCard.findOne({ type: 'GLOBAL', tenantId, companyId: targetCompanyId, supplierId: null });
+    }
+    if (isEmpty(rateCard)) {
+      rateCard = await RateCard.findOne({ type: 'GLOBAL', tenantId, companyId: null, supplierId: supplier._id });
+    }
+    if (isEmpty(rateCard)) {
+      rateCard = await RateCard.findOne({ type: 'GLOBAL', tenantId, companyId: null, supplierId: null });
+    }
+
+    const rowsB = rateCard?.rows?.TEMPLATE_B || [];
+    const match = rowsB.find(r => String(r.storeCode || '').trim().toUpperCase() === trimmedCode.toUpperCase());
+    if (!match) {
+      return { error: `Store Code "${trimmedCode}" was not found in the rate card (Store Hub / Zone Matrix Pricing). Please select a valid Store Code.` };
+    }
+    return null;
+  }
+
+  if (supplier?.identifierType === 'Hub Name') {
+    if (!trimmedCode) {
+      return { error: `Hub Name is required when ${supplier.supplierName} is selected as the supplier.` };
+    }
+
+    const match = await DailyRunSheet.findOne({
+      tenantId,
+      sourceHubName: new RegExp(`^\\s*${escapeRegex(trimmedCode)}\\s*$`, 'i')
+    }).select('_id');
+
+    if (!match) {
+      return { error: `Hub Name "${trimmedCode}" was not found in Daily Run Sheets. Please select a valid Hub Name.` };
+    }
+    return null;
+  }
+
+  return null;
+};
+
 exports.createShipment = async (req, res) => {
   try {
     const { 
@@ -139,6 +208,16 @@ exports.createShipment = async (req, res) => {
     );
     if (isFlipkartSelected && (!receiverClientCode || !receiverClientCode.trim())) {
       return res.status(400).json({ message: 'Store Code is required when Flipkart is selected as the supplier.' });
+    }
+
+    const identifierValidation = await validateIdentifierExists({
+      tenantId: req.user.tenantId,
+      senderCompany,
+      receiverName,
+      receiverClientCode
+    });
+    if (identifierValidation?.error) {
+      return res.status(400).json({ message: identifierValidation.error });
     }
     
     // Query the latest shipment tracking ID for the current year to determine the next sequential number
@@ -210,7 +289,7 @@ exports.createShipment = async (req, res) => {
           gstin: receiverGstin,
           postalCode: receiverPostalCode,
           selfCollect: receiverSelfCollect === 'true' || receiverSelfCollect === true,
-          clientCode: receiverClientCode
+          clientCode: typeof receiverClientCode === 'string' ? receiverClientCode.trim() : receiverClientCode
         },
         package: { 
           weight_kg: Number(weight_kg) || Number(actualWeight) || 0, 
@@ -286,6 +365,16 @@ exports.updateShipment = async (req, res) => {
     if (entryResult?.error) {
       return res.status(400).json({ message: entryResult.error });
     }
+
+    const identifierValidation = await validateIdentifierExists({
+      tenantId: req.user.tenantId,
+      senderCompany,
+      receiverName,
+      receiverClientCode
+    });
+    if (identifierValidation?.error) {
+      return res.status(400).json({ message: identifierValidation.error });
+    }
     if (entryResult?.date) {
       if (!shipment.metadata) shipment.metadata = {};
       const prevDate = shipment.metadata.createdAt ? new Date(shipment.metadata.createdAt) : null;
@@ -341,7 +430,7 @@ exports.updateShipment = async (req, res) => {
         gstin: receiverGstin,
         postalCode: receiverPostalCode,
         selfCollect: receiverSelfCollect === 'true' || receiverSelfCollect === true,
-        clientCode: receiverClientCode
+        clientCode: typeof receiverClientCode === 'string' ? receiverClientCode.trim() : receiverClientCode
       },
       package: { 
         weight_kg: Number(weight_kg) || Number(actualWeight) || 0, 
