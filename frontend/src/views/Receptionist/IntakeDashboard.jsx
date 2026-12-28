@@ -15,8 +15,10 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
   const [workspaces, setWorkspaces] = useState([]);
   const [generatedShipment, setGeneratedShipment] = useState(null);
   const [focusedField, setFocusedField] = useState(null);
+  const [identifierError, setIdentifierError] = useState('');
   const [currentTime, setCurrentTime] = useState(new Date());
   const [activeRateCard, setActiveRateCard] = useState(null);
+  const [rateCardLoading, setRateCardLoading] = useState(false);
   const [runSheets, setRunSheets] = useState([]);
 
   const [manifestFilter, setManifestFilter] = useState('day');
@@ -67,11 +69,14 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
   }, [manifestFilter, customStartDate, customEndDate, isBackDateEntry, entryDate]);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchRateCard = async () => {
       const targetComp = workspaces.find(w => w.companyName === formData.senderCompany);
       const targetSup = suppliers.find(s => s.supplierName === formData.receiverName);
       
       if (targetSup) {
+        setActiveRateCard(null);
+        setRateCardLoading(true);
         try {
           const token = localStorage.getItem('token');
           const res = await axios.get('/api/admin/rates', {
@@ -81,16 +86,24 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
             },
             headers: { Authorization: `Bearer ${token}` }
           });
-          setActiveRateCard(res.data);
+          if (!cancelled) {
+            setActiveRateCard(res.data);
+          }
         } catch (err) {
           console.error("Failed to fetch rate card:", err);
+        } finally {
+          if (!cancelled) {
+            setRateCardLoading(false);
+          }
         }
       } else {
         setActiveRateCard(null);
+        setRateCardLoading(false);
       }
     };
     
     fetchRateCard();
+    return () => { cancelled = true; };
   }, [formData.senderCompany, formData.receiverName, workspaces, suppliers]);
 
   const handleGenerateLrOnline = async (trackingId) => {
@@ -244,6 +257,7 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
   };
 
   const populateForm = (ship) => {
+    setIdentifierError('');
     if (isBackDateEntry && ship.metadata?.createdAt) {
       const dt = new Date(ship.metadata.createdAt);
       setEntryDate(dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
@@ -301,6 +315,7 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
   const cancelEditOrView = () => {
     setEditingTrackingId(null);
     setViewModeTrackingId(null);
+    setIdentifierError('');
     setFormData(initialFormState);
   };
 
@@ -476,6 +491,7 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
       }
     }
 
+    setIdentifierError('');
     setFormData(prev => ({
       ...prev,
       receiverName: name,
@@ -484,6 +500,30 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
       receiverGstin: supplier ? supplier.gstin || '' : prev.receiverGstin,
       receiverPostalCode: supplier ? supplier.postalCode || extractedPostalCode : prev.receiverPostalCode
     }));
+  };
+
+  const getIdentifierValidationError = (rawValue) => {
+    const val = String(rawValue || '').trim();
+    if (!val) {
+      if (isIdentifierRequired) {
+        return `${dynamicIdentifierLabel} is required when ${selectedSupplierObj?.supplierName || 'this supplier'} is selected as the supplier.`;
+      }
+      return '';
+    }
+    if (selectedSupplierObj?.identifierType === 'Store Code') {
+      if (rateCardLoading) return '';
+      const rowsB = activeRateCard?.rows?.TEMPLATE_B || [];
+      const exists = rowsB.some(r => String(r.storeCode || '').trim().toUpperCase() === val.toUpperCase());
+      if (!exists) {
+        return `Store Code "${val}" was not found in the rate card (Store Hub / Zone Matrix Pricing). Please select a valid Store Code.`;
+      }
+    } else if (selectedSupplierObj?.identifierType === 'Hub Name') {
+      const exists = (runSheets || []).some(rs => String(rs.sourceHubName || '').trim().toUpperCase() === val.toUpperCase());
+      if (!exists) {
+        return `Hub Name "${val}" was not found in Daily Run Sheets. Please select a valid Hub Name.`;
+      }
+    }
+    return '';
   };
 
   const handleChange = (e) => {
@@ -497,9 +537,11 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
 
     let extraUpdates = {};
     if (name === 'receiverClientCode') {
+      setIdentifierError('');
+      const trimmedVal = String(val || '').trim();
       if (selectedSupplierObj?.identifierType === 'Store Code' && activeRateCard) {
         const rowsB = activeRateCard.rows?.TEMPLATE_B || [];
-        const match = rowsB.find(r => r.storeCode?.toUpperCase() === val.toUpperCase());
+        const match = rowsB.find(r => String(r.storeCode || '').trim().toUpperCase() === trimmedVal.toUpperCase());
         if (match) {
           if (match.location) extraUpdates.receiverAddress = match.location;
           extraUpdates.destination = match.city || match.location || '';
@@ -507,7 +549,7 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
       } else if (selectedSupplierObj?.identifierType === 'Hub Name') {
         extraUpdates.destination = val;
         if (runSheets && runSheets.length > 0) {
-          const matchingRunSheet = runSheets.find(rs => rs.sourceHubName === val);
+          const matchingRunSheet = runSheets.find(rs => String(rs.sourceHubName || '').trim().toUpperCase() === trimmedVal.toUpperCase());
           if (matchingRunSheet) {
             extraUpdates.vehicleNumber = (matchingRunSheet.vehicleNumber || '').toUpperCase();
             extraUpdates.vehicleType = matchingRunSheet.vehicleType || '';
@@ -525,11 +567,14 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
     setLoading(true);
     setError('');
 
-    if (isIdentifierRequired && !formData.receiverClientCode?.trim()) {
-      setError(`${dynamicIdentifierLabel} is required when ${selectedSupplierObj?.supplierName || 'this supplier'} is selected as the supplier.`);
+    const idErr = getIdentifierValidationError(formData.receiverClientCode);
+    if (idErr) {
+      setIdentifierError(idErr);
+      setError(idErr);
       setLoading(false);
       return;
     }
+    setIdentifierError('');
 
     try {
       const selectedWorkspace = workspaces.find(w => w.companyName === formData.senderName);
@@ -836,7 +881,16 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
                       </label>
                       <input type="text" name="receiverClientCode" list="client-identifier-options" value={formData.receiverClientCode} onChange={handleChange} 
                         required={isIdentifierRequired} autoComplete="off"
-                        className={inputClasses('receiverClientCode')} onFocus={() => setFocusedField('receiverClientCode')} onBlur={() => setFocusedField(null)} 
+                        className={`${inputClasses('receiverClientCode')} ${identifierError ? '!border-red-500 hover:!border-red-500 focus:!border-red-500' : ''}`}
+                        onFocus={() => setFocusedField('receiverClientCode')}
+                        onBlur={() => {
+                          setFocusedField(null);
+                          if (formData.receiverClientCode?.trim()) {
+                            setIdentifierError(getIdentifierValidationError(formData.receiverClientCode));
+                          } else {
+                            setIdentifierError('');
+                          }
+                        }} 
                         placeholder={isIdentifierRequired ? `Compulsory for ${selectedSupplierObj?.supplierName}` : "Optional"} />
                       
                       <datalist id="client-identifier-options">
@@ -847,6 +901,9 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
                           <option key={i} value={hub} />
                         ))}
                       </datalist>
+                      {identifierError && (
+                        <p className="mt-1.5 text-xs font-medium text-red-400">{identifierError}</p>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
