@@ -22,6 +22,14 @@ const consolidatedInvoiceSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    billingMonth: {
+      type: String, // e.g. "2026-12"
+      default: '',
+    },
+    billingMonthLabel: {
+      type: String, // e.g. "Dec 2026"
+      default: '',
+    },
     shipmentIds: [
       {
         type: mongoose.Schema.Types.ObjectId,

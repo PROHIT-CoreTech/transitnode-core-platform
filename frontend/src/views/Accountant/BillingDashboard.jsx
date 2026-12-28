@@ -254,6 +254,7 @@ const BillingDashboard = () => {
       await axios.post('/api/invoices/consolidated', {
         supplierName: selectedMonthlySupplier.supplierName,
         companyId: selectedMonthlySupplier.company?._id,
+        billingMonth: selectedMonthlySupplier.billingMonth,
         taxPercentage: taxPercentage,
         overrideSubtotal: masterBaseRate
       }, {
@@ -421,35 +422,88 @@ const BillingDashboard = () => {
             monthlySuppliers.length === 0 ? (
               <div className="text-gray-500 text-sm text-center mt-10">No pending monthly shipments</div>
             ) : (
-              monthlySuppliers.map((sup, idx) => (
-                <div 
-                  key={idx}
-                  onClick={() => {
-                    setSelectedMonthlySupplier(sup);
-                    setMasterBaseRate(sup.estimatedSubtotal);
-                    const tType = sup.company?.invoiceTemplateType;
-                    const hasExplicitCompany = !!sup.company;
-                    const hasGst = sup.company?.gstin && sup.company.gstin.trim() !== "";
-                    if (tType === 'BILL_OF_SUPPLY' || tType === 'SIMPLIFIED_3_COL' || (hasExplicitCompany && !hasGst)) {
-                      setTaxPercentage(0);
-                    } else {
-                      setTaxPercentage(18);
-                    }
-                  }}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all duration-200 ${
-                    selectedMonthlySupplier?.supplierName === sup.supplierName 
-                    ? 'bg-yellow-900/40 border-yellow-500/50 shadow-[0_0_15px_rgba(234,179,8,0.2)]' 
-                    : 'bg-gray-800/40 border-gray-700/50 hover:bg-gray-700/50'
-                  }`}
-                >
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="font-bold text-yellow-400">{sup.supplierName}</span>
+              (() => {
+                const monthGroups = [];
+                const monthMap = new Map();
+                monthlySuppliers.forEach((sup) => {
+                  const mKey = sup.billingMonth || 'UNKNOWN';
+                  const mLabel = sup.billingMonthLabel || 'Other';
+                  if (!monthMap.has(mKey)) {
+                    const group = { key: mKey, label: mLabel, items: [], totalShipments: 0, totalSubtotal: 0 };
+                    monthMap.set(mKey, group);
+                    monthGroups.push(group);
+                  }
+                  const g = monthMap.get(mKey);
+                  g.items.push(sup);
+                  g.totalShipments += Number(sup.shipmentCount || 0);
+                  g.totalSubtotal += Number(sup.estimatedSubtotal || 0);
+                });
+                monthGroups.sort((a, b) => b.key.localeCompare(a.key));
+
+                return (
+                  <div className="space-y-4">
+                    {monthGroups.map((group) => (
+                      <div key={group.key} className="space-y-2.5">
+                        {/* Month Category Header */}
+                        <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-gray-900/80 border border-gray-700/70">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-yellow-300">
+                            {group.label}
+                          </span>
+                          <span className="text-[10px] font-bold text-gray-300">
+                            {group.totalShipments} ship. · ₹{group.totalSubtotal.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+
+                        {group.items.map((sup) => {
+                          const cardKey = `${sup.supplierName}_${sup.company?._id || 'MAIN'}_${sup.billingMonth || 'UNKNOWN'}`;
+                          const isSelected =
+                            selectedMonthlySupplier?.supplierName === sup.supplierName &&
+                            selectedMonthlySupplier?.company?._id === sup.company?._id &&
+                            selectedMonthlySupplier?.billingMonth === sup.billingMonth;
+                          return (
+                            <div
+                              key={cardKey}
+                              onClick={() => {
+                                setSelectedMonthlySupplier(sup);
+                                setMasterBaseRate(sup.estimatedSubtotal);
+                                const tType = sup.company?.invoiceTemplateType;
+                                const hasExplicitCompany = !!sup.company;
+                                const hasGst = sup.company?.gstin && sup.company.gstin.trim() !== "";
+                                if (tType === 'BILL_OF_SUPPLY' || tType === 'SIMPLIFIED_3_COL' || (hasExplicitCompany && !hasGst)) {
+                                  setTaxPercentage(0);
+                                } else {
+                                  setTaxPercentage(18);
+                                }
+                              }}
+                              className={`p-4 rounded-xl border cursor-pointer transition-all duration-200 ${
+                                isSelected
+                                  ? 'bg-yellow-900/40 border-yellow-500/50 shadow-[0_0_15px_rgba(234,179,8,0.2)]'
+                                  : 'bg-gray-800/40 border-gray-700/50 hover:bg-gray-700/50'
+                              }`}
+                            >
+                              <div className="flex justify-between items-center gap-2 mb-1">
+                                <span className="font-bold text-yellow-400 text-sm">{sup.supplierName}</span>
+                                {sup.billingMonthLabel && (
+                                  <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-500/15 text-yellow-200 border border-yellow-500/30 shrink-0">
+                                    {sup.billingMonthLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-gray-400 font-bold mb-1 border-b border-gray-700/50 pb-1">
+                                via {sup.company?.companyName || 'UNKNOWN COMPANY'}
+                              </div>
+                              <div className="flex justify-between items-center text-xs text-gray-300 mt-2">
+                                <span>Pending: <span className="font-bold text-white">{sup.shipmentCount}</span></span>
+                                <span className="font-bold text-emerald-300">₹{Number(sup.estimatedSubtotal || 0).toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
-                  <div className="text-[10px] text-gray-400 font-bold mb-1 border-b border-gray-700/50 pb-1">via {sup.company?.companyName || 'UNKNOWN COMPANY'}</div>
-                  <div className="text-xs text-gray-300 mt-2">Pending Shipments: <span className="font-bold">{sup.shipmentCount}</span></div>
-                  <div className="text-[10px] text-gray-400 mt-1">Est. Subtotal: ₹{sup.estimatedSubtotal.toLocaleString('en-IN')}</div>
-                </div>
-              ))
+                );
+              })()
             )
           ) : viewMode === 'CONSOLIDATED' ? (
             consolidatedInvoices.length === 0 ? (
@@ -472,7 +526,9 @@ const BillingDashboard = () => {
                     </span>
                   </div>
                   <div className="text-xs text-gray-300 truncate font-bold">{inv.supplierName}</div>
-                  <div className="text-[10px] text-gray-400 mt-1">{inv.shipmentIds.length} Shipments | ₹{inv.financials.grandTotal.toLocaleString('en-IN')}</div>
+                  <div className="text-[10px] text-gray-400 mt-1">
+                    {inv.billingMonthLabel ? `${inv.billingMonthLabel} | ` : ''}{inv.shipmentIds.length} Shipments | ₹{inv.financials.grandTotal.toLocaleString('en-IN')}
+                  </div>
                 </div>
               ))
             )
@@ -620,6 +676,11 @@ const BillingDashboard = () => {
                   <h3 className="text-2xl font-bold text-white">Generate Master Invoice</h3>
                   <p className="text-yellow-400 font-bold mt-1 text-xl">{selectedMonthlySupplier.supplierName}</p>
                   <div className="flex flex-wrap gap-2 mt-2">
+                    {selectedMonthlySupplier.billingMonthLabel && (
+                      <span className="px-2 py-1 bg-yellow-900/50 border border-yellow-500/30 text-yellow-200 text-[10px] uppercase font-bold rounded-md">
+                        Month: {selectedMonthlySupplier.billingMonthLabel}
+                      </span>
+                    )}
                     {selectedMonthlySupplier.identifierType && (
                       <span className="px-2 py-1 bg-purple-900/50 border border-purple-500/30 text-purple-300 text-[10px] uppercase font-bold rounded-md">
                         {selectedMonthlySupplier.identifierType}
@@ -665,6 +726,7 @@ const BillingDashboard = () => {
                   sgst={(masterBaseRate * (taxPercentage / 100)) / 2}
                   grandTotal={masterBaseRate + (masterBaseRate * (taxPercentage / 100))}
                   isEditable={false}
+                  invoicePeriod={selectedMonthlySupplier.billingMonthLabel || undefined}
                 />
               </div>
 
@@ -719,8 +781,8 @@ const BillingDashboard = () => {
                   sgst={selectedConsolidated.financials.taxAmount / 2}
                   grandTotal={selectedConsolidated.financials.grandTotal}
                   isEditable={false}
-                  invoiceDate={new Date(selectedConsolidated.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' })}
-                  invoicePeriod={new Date(selectedConsolidated.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                  invoiceDate={new Date(selectedConsolidated.createdAt || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' })}
+                  invoicePeriod={selectedConsolidated.billingMonthLabel || new Date(selectedConsolidated.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
                 />
               </div>
 

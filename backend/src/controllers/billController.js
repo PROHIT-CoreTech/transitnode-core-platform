@@ -301,6 +301,31 @@ exports.generatePdf = async (req, res) => {
     }
   };
 
+const getISTMonthInfo = (dateVal) => {
+  const dt = dateVal ? new Date(dateVal) : new Date();
+  if (isNaN(dt.getTime())) {
+    const fallback = new Date();
+    const key = fallback.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
+    const label = fallback.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+    return { key, label };
+  }
+  const key = dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7); // YYYY-MM
+  const label = dt.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }); // Dec 2026
+  return { key, label };
+};
+
+const getISTMonthBounds = (billingMonth) => {
+  if (!billingMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(billingMonth)) return null;
+  const [yearStr, monthStr] = billingMonth.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr); // 1-12
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    $gte: new Date(`${yearStr}-${monthStr}-01T00:00:00+05:30`),
+    $lte: new Date(`${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}T23:59:59.999+05:30`)
+  };
+};
+
 exports.getPendingMonthlyBySupplier = async (req, res) => {
   try {
     const Tenant = require('../models/NoSQL/Tenant');
@@ -314,15 +339,18 @@ exports.getPendingMonthlyBySupplier = async (req, res) => {
       'accounting.consolidatedInvoiceId': { $exists: false }
     }).populate('companyId');
 
-    // Group by Supplier Name (logistics.receiver.name) AND Company (companyId._id)
+    // Group by Supplier Name (logistics.receiver.name), Company (companyId._id), AND Billing Month (YYYY-MM IST)
     const grouped = {};
     shipments.forEach(s => {
       const supplier = s.logistics?.receiver?.name || 'Unknown Supplier';
       const companyIdStr = s.companyId ? s.companyId._id.toString() : 'MAIN_HQ';
-      const key = `${supplier}_||_${companyIdStr}`;
+      const { key: billingMonth, label: billingMonthLabel } = getISTMonthInfo(s.metadata?.createdAt);
+      const key = `${supplier}_||_${companyIdStr}_||_${billingMonth}`;
       if (!grouped[key]) {
         grouped[key] = {
           supplierName: supplier,
+          billingMonth,
+          billingMonthLabel,
           company: s.companyId ? s.companyId : {
             _id: req.user.tenantId,
             companyName: mainHqName,
@@ -340,7 +368,12 @@ exports.getPendingMonthlyBySupplier = async (req, res) => {
       grouped[key].estimatedSubtotal += (s.accounting?.baseRateApplied || s.accounting?.subtotal || 0);
     });
 
-    const result = Object.values(grouped);
+    const result = Object.values(grouped).sort((a, b) => {
+      if (b.billingMonth !== a.billingMonth) {
+        return b.billingMonth.localeCompare(a.billingMonth);
+      }
+      return a.supplierName.localeCompare(b.supplierName);
+    });
     const supplierMap = await getSupplierMap(
       req.user.tenantId,
       result.map((r) => r.supplierName)
@@ -368,12 +401,12 @@ exports.getPendingMonthlyBySupplier = async (req, res) => {
 
 exports.createConsolidatedInvoice = async (req, res) => {
   try {
-    const { supplierName, companyId, taxPercentage, overrideSubtotal } = req.body;
+    const { supplierName, companyId, taxPercentage, overrideSubtotal, billingMonth } = req.body;
     if (!supplierName) {
       return res.status(400).json({ message: 'Supplier name is required' });
     }
 
-    // Find all unbilled MONTHLY shipments for this supplier and company
+    // Find all unbilled MONTHLY shipments for this supplier, company, and optional billing month
     const query = {
       tenantId: req.user.tenantId,
       'logistics.receiver.name': supplierName,
@@ -381,6 +414,15 @@ exports.createConsolidatedInvoice = async (req, res) => {
       'accounting.billingCycle': 'MONTHLY',
       'accounting.consolidatedInvoiceId': { $exists: false }
     };
+
+    let monthBounds = null;
+    if (billingMonth) {
+      monthBounds = getISTMonthBounds(String(billingMonth).trim());
+      if (!monthBounds) {
+        return res.status(400).json({ message: 'Invalid billingMonth format. Use YYYY-MM.' });
+      }
+      query['metadata.createdAt'] = monthBounds;
+    }
     
     if (companyId) {
       if (companyId.toString() === req.user.tenantId.toString()) {
@@ -414,12 +456,18 @@ exports.createConsolidatedInvoice = async (req, res) => {
 
     const invoiceId = 'MI-' + new Date().getFullYear() + '-' + Math.floor(10000 + Math.random() * 90000);
 
+    const invoiceMonthInfo = billingMonth && monthBounds
+      ? getISTMonthInfo(`${String(billingMonth).trim()}-01T12:00:00+05:30`)
+      : getISTMonthInfo(new Date());
+
     const ConsolidatedInvoice = require('../models/NoSQL/ConsolidatedInvoice');
     const newInvoice = await ConsolidatedInvoice.create({
       invoiceId,
       tenantId: req.user.tenantId,
       companyId: (companyId && companyId.toString() !== req.user.tenantId.toString()) ? companyId : null,
       supplierName,
+      billingMonth: invoiceMonthInfo.key,
+      billingMonthLabel: invoiceMonthInfo.label,
       shipmentIds: shipments.map(s => s._id),
       financials: { subtotal, taxAmount, grandTotal },
       status: 'PENDING',

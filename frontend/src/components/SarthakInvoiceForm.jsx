@@ -30,7 +30,7 @@ const SarthakInvoiceForm = ({
   invoiceDate: propInvoiceDate,
   invoicePeriod: propInvoicePeriod
 }) => {
-  const invoiceDate = propInvoiceDate || new Date(invoice.metadata?.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+  const invoiceDate = propInvoiceDate || new Date(invoice.metadata?.createdAt || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
   const invoicePeriod = propInvoicePeriod || new Date(invoice.metadata?.createdAt || Date.now()).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
   const grandTotalInWords = numberToWords(Math.round(grandTotal || 0));
 
