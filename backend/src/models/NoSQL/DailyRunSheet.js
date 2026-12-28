@@ -8,9 +8,9 @@ const dailyRunSheetSchema = new mongoose.Schema(
     vendor: { type: String }, // Client Name
     supplier: { type: String }, // Supplier Name
     movementType: { type: String },
-    vehicleNumber: { type: String, required: true },
+    vehicleNumber: { type: String, required: true, uppercase: true, trim: true },
     vehicleType: { type: String },
-    parentVehicleNumber: { type: String },
+    parentVehicleNumber: { type: String, uppercase: true, trim: true },
     transport: { type: String }, // Vendor Name (Text field)
     billingCycleUsed: { type: String },
     invoiceTypeUsed: { type: String },

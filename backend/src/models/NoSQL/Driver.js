@@ -36,7 +36,9 @@ const driverSchema = new mongoose.Schema(
     },
     assignedVehicle: {
       type: String,
-      default: null
+      default: null,
+      uppercase: true,
+      trim: true
     }
   },
   {

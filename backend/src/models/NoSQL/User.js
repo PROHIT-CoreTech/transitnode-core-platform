@@ -54,7 +54,7 @@ const userSchema = new mongoose.Schema(
       },
       licenseExpiryDate: Date,
       phoneNumber: String,
-      assignedVehicle: String,
+      assignedVehicle: { type: String, uppercase: true, trim: true },
     },
     magicLinkToken: {
       type: String,

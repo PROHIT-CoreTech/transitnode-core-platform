@@ -14,6 +14,8 @@ const deviceSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      uppercase: true,
+      trim: true,
     },
     vehicleType: {
       type: String,

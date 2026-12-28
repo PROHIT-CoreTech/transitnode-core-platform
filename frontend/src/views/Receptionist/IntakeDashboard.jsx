@@ -491,6 +491,8 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
     let val = type === 'checkbox' ? checked : value;
     if (name === 'vehicleNumber') {
       val = formatVehicleNumber(value);
+    } else if (name === 'parentVehicleNumber') {
+      val = value.toUpperCase().replace(/[^A-Z0-9\s-]/g, '');
     }
 
     let extraUpdates = {};
@@ -507,7 +509,7 @@ const IntakeDashboard = ({ isBackDateEntry = false }) => {
         if (runSheets && runSheets.length > 0) {
           const matchingRunSheet = runSheets.find(rs => rs.sourceHubName === val);
           if (matchingRunSheet) {
-            extraUpdates.vehicleNumber = matchingRunSheet.vehicleNumber || '';
+            extraUpdates.vehicleNumber = (matchingRunSheet.vehicleNumber || '').toUpperCase();
             extraUpdates.vehicleType = matchingRunSheet.vehicleType || '';
             extraUpdates.vehicleRateType = matchingRunSheet.vehicleOwnershipType || 'Regular';
           }
