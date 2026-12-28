@@ -101,7 +101,19 @@ const parseEntryDateTime = (entryDate, entryTime) => {
   if (cleanDate > todayIST) {
     return { error: 'Entry Date cannot be a future date.' };
   }
-  return { date: parsed };
+  return { date: parsed, isBackDate: cleanDate < todayIST };
+};
+
+const stripInternalAuditFields = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  if (obj.metadata) {
+    delete obj.metadata.isBackDateEntry;
+    delete obj.metadata.actualEnteredAt;
+    delete obj.metadata.originalCreatedAt;
+    delete obj.metadata.backDatedBy;
+  }
+  return obj;
 };
 
 exports.createShipment = async (req, res) => {
@@ -160,6 +172,9 @@ exports.createShipment = async (req, res) => {
       lng = parseFloat(lngStr) || 72.8777;
     }
     
+    const actorId = req.user?.userId || req.user?.id || '';
+    const isBackDate = Boolean(entryResult?.isBackDate);
+    const nowServer = new Date();
     const newShipment = await ShipmentLedger.create({
       tenantId: req.user.tenantId, companyId: req.workspaceId,
       trackingNumber,
@@ -169,9 +184,13 @@ exports.createShipment = async (req, res) => {
       lrCopyUrl: req.body.isMonthlyInvoice ? 'MONTHLY_INVOICE' : 'ONLINE',
       podStatus: 'PENDING',
       metadata: {
-        receptionistId: req.user?.userId || req.user?.id,
+        receptionistId: actorId,
         createdAt: effectiveCreatedAt,
-        updatedAt: effectiveCreatedAt
+        updatedAt: effectiveCreatedAt,
+        isBackDateEntry: isBackDate,
+        actualEnteredAt: nowServer,
+        originalCreatedAt: null,
+        backDatedBy: isBackDate ? String(actorId) : ''
       },
       logistics: {
         sender: { 
@@ -236,7 +255,7 @@ exports.createShipment = async (req, res) => {
       await Device.findOneAndUpdate({ vehicleRegistration: vehicleNumber.toUpperCase() }, { status: 'ON_TRIP' });
     }
 
-    res.status(201).json({ message: 'Shipment created', shipment: newShipment });
+    res.status(201).json({ message: 'Shipment created', shipment: stripInternalAuditFields(newShipment) });
   } catch (error) {
     console.error('Error creating shipment:', error);
     res.status(500).json({ message: 'Server error creating shipment' });
@@ -249,7 +268,8 @@ exports.updateShipment = async (req, res) => {
     const { trackingId } = req.params;
     
     // Check if shipment exists
-    const shipment = await ShipmentLedger.findOne({ trackingNumber: trackingId, tenantId: req.user.tenantId });
+    const shipment = await ShipmentLedger.findOne({ trackingNumber: trackingId, tenantId: req.user.tenantId })
+      .select('+metadata.isBackDateEntry +metadata.actualEnteredAt +metadata.originalCreatedAt +metadata.backDatedBy');
     if (!shipment) {
       return res.status(404).json({ message: 'Shipment not found' });
     }
@@ -268,6 +288,19 @@ exports.updateShipment = async (req, res) => {
     }
     if (entryResult?.date) {
       if (!shipment.metadata) shipment.metadata = {};
+      const prevDate = shipment.metadata.createdAt ? new Date(shipment.metadata.createdAt) : null;
+      if (prevDate && prevDate.getTime() !== entryResult.date.getTime()) {
+        if (!shipment.metadata.originalCreatedAt) {
+          shipment.metadata.originalCreatedAt = prevDate;
+        }
+        if (entryResult.isBackDate) {
+          shipment.metadata.isBackDateEntry = true;
+          shipment.metadata.backDatedBy = String(req.user?.userId || req.user?.id || '');
+          if (!shipment.metadata.actualEnteredAt) {
+            shipment.metadata.actualEnteredAt = new Date();
+          }
+        }
+      }
       shipment.metadata.createdAt = entryResult.date;
     }
 
@@ -351,7 +384,7 @@ exports.updateShipment = async (req, res) => {
 
     await shipment.save();
 
-    res.status(200).json({ message: 'Shipment updated successfully', shipment });
+    res.status(200).json({ message: 'Shipment updated successfully', shipment: stripInternalAuditFields(shipment) });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error updating shipment' });
