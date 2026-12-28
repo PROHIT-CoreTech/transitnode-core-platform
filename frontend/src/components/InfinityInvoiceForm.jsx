@@ -7,7 +7,7 @@ const InfinityInvoiceForm = ({
   cgst, sgst, grandTotal,
   companyName = "INFINITY GREEN LOGISTICS & SERVICES LLP"
 }) => {
-  const invoiceDate = new Date().toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
+  const invoiceDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
   const invoicePeriod = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 
   return (

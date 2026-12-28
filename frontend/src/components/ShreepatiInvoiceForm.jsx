@@ -24,8 +24,8 @@ const ShreepatiInvoiceForm = ({
   invoiceDate: propInvoiceDate,
   invoicePeriod: propInvoicePeriod
 }) => {
-  const invoiceDate = propInvoiceDate || new Date(invoice?.metadata?.createdAt || Date.now()).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).replace(/\//g, '.');
-  const servicePeriod = propInvoicePeriod || new Date(invoice?.metadata?.createdAt || Date.now()).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).replace(/\//g, '.');
+  const invoiceDate = propInvoiceDate || new Date(invoice?.metadata?.createdAt || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' }).replace(/\//g, '.');
+  const servicePeriod = propInvoicePeriod || new Date(invoice?.metadata?.createdAt || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' }).replace(/\//g, '.');
   const totalInWords = numberToWords(Math.round(grandTotal || baseFreightRate || 0));
 
   return (
